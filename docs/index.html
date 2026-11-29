@@ -74,6 +74,14 @@ button:focus-visible,select:focus-visible,input:focus-visible,.btn:focus-within{
 textarea{width:100%;height:140px;font:13px ui-monospace,monospace;background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:8px}
 .note{font-size:13px;color:var(--mute);margin-top:24px}
 [hidden]{display:none!important}
+/* krok strihu: len video a časová os; pri analýze sa ovládanie strihu skryje */
+body:not(.trimming) .tonly{display:none!important}
+body.trimming .side,body.trimming .mcol,body.trimming #p-set,body.trimming #p-act,body.trimming #p-tools,body.trimming #p-chart,body.trimming #p-res,body.trimming #p-data,body.trimming .note{display:none!important}
+body.trimming .tbar{height:30px;border-radius:8px}
+body.trimming .tbar i{opacity:.45;border-radius:6px;border-left:6px solid var(--red);border-right:6px solid var(--red)}
+body.trimming #tlbl{font-weight:600;color:var(--ink)}
+.big{min-height:52px;font-size:17px;padding:0 22px}
+@media(min-width:1000px){body.trimming .app{grid-template-columns:minmax(0,1fr);grid-template-areas:"v"}body.trimming .vcol{margin:0 auto;width:min(100%,900px)!important}}
 .hbtn{margin-left:auto;min-height:38px}
 #pickProj{min-height:48px;font-weight:600}
 .modal{position:fixed;inset:0;z-index:60;background:rgba(0,0,0,.45);display:grid;place-items:center;padding:12px}
@@ -142,7 +150,7 @@ kbd{font:600 12px ui-monospace,monospace;border:1px solid var(--line);border-bot
 </head>
 <body>
 <main>
-<header><h1>Weightlifting <b>Analyzer</b></h1><span class="ver">v0.2.0 · dráha a rýchlosť činky · prototyp</span><span id="fname" class="fname"></span><button id="projBtn" class="hbtn">Moje analýzy</button></header>
+<header><h1>Weightlifting <b>Analyzer</b></h1><span class="ver">v0.2.1 · dráha a rýchlosť činky · prototyp</span><span id="fname" class="fname"></span><button id="projBtn" class="hbtn">Moje analýzy</button></header>
 
 <section id="pick" class="pick">
   <label class="btn">Vybrať video<input id="file" type="file" accept="video/*"></label>
@@ -169,13 +177,17 @@ kbd{font:600 12px ui-monospace,monospace;border:1px solid var(--line);border-bot
       <input id="seek" type="range" min="0" max="1" step="0.001" value="0" aria-label="Pozícia vo videu">
       <span id="tm">0,000 s</span>
     </div>
-    <div class="tbar" id="tbar" aria-label="Celé video a vybraný úsek"><i id="tsel"></i><b id="tpos"></b></div>
-    <div class="row">
+    <div class="tbar tonly" id="tbar" aria-label="Celé video a vybraný úsek"><i id="tsel"></i><b id="tpos"></b></div>
+    <div class="row tonly">
       <span class="lbl">Úsek</span>
       <button id="tin" title="Začiatok úseku (I)">[ Začiatok tu</button>
       <button id="tout" title="Koniec úseku (O)">Koniec tu ]</button>
       <button id="tclr">Celé video</button>
       <span id="tlbl" class="ver"></span>
+    </div>
+    <div class="row tonly cutrow">
+      <button id="cutGo" class="pri big" title="Strihať a pokračovať (Enter)">Strihať a pokračovať</button>
+      <button id="cutAll">Použiť celé video</button>
     </div>
   </div>
  </div>
@@ -250,13 +262,15 @@ kbd{font:600 12px ui-monospace,monospace;border:1px solid var(--line);border-bot
       <button id="clr">Vymazať kresby</button>
       <button data-m="fix" id="fix" disabled>Opraviť bod</button>
       <button id="rerun" hidden>Sledovať odtiaľto</button>
+      <button id="retrim" hidden>Zmeniť strih</button>
       <button id="newv">Iné video</button>
     </div>
     <details class="desk"><summary class="ver">Klávesové skratky</summary>
       <div class="keys">
         <span><kbd>medzerník</kbd></span><span>prehrať / zastaviť</span>
         <span><kbd>←</kbd> <kbd>→</kbd></span><span>snímka späť / dopredu (so Shift o 10)</span>
-        <span><kbd>I</kbd> <kbd>O</kbd></span><span>začiatok / koniec úseku</span>
+        <span><kbd>I</kbd> <kbd>O</kbd></span><span>pri strihu: začiatok / koniec</span>
+        <span><kbd>Enter</kbd></span><span>pri strihu: strihať a pokračovať</span>
         <span><kbd>N</kbd></span><span>nájsť kotúč na tejto snímke</span>
         <span><kbd>A</kbd></span><span>analyzovať</span>
         <span><kbd>U</kbd> <kbd>L</kbd></span><span>uhol / čiara</span>
@@ -471,7 +485,7 @@ const S = { tin: 0, tout: 0, loupe: null, W: 0, H: 0, k: 1, cal: null, track: []
 const fmt = P.fmt;
 
 /* ---------- diagnostický záznam (ukladá sa do databázy artefaktu, číta ho Claude) ---------- */
-const VER = '0.2.0';
+const VER = '0.2.1';
 const SID = new Date().toISOString().slice(0, 19).replace(/[-:T]/g, '') + '-' + Math.random().toString(36).slice(2, 6);
 const LOG = []; let logDirty = false, dbDoc = null, flushing = false;
 function log(ev, data) {
@@ -532,6 +546,7 @@ function ui() {
   $('calib').disabled = S.busy; $('nextc').hidden = !(S.cands && S.cands.length > 1) || S.busy || S.mode !== 'ready'; $('manual').disabled = S.busy;
   $('prog').hidden = !S.busy;
   if ($('save')) saveUI();
+  if ($('retrim')) $('retrim').hidden = !S.orig || S.busy;
   if (S.W) trimUI();
 }
 
@@ -540,9 +555,13 @@ $('file').addEventListener('change', e => {
   const f = e.target.files && e.target.files[0]; if (!f) { log('file', { none: 1 }); return; }
   loadFile(f);
 });
-function loadFile(f, proj) {
+function loadFile(f, proj, opt) {
+  opt = opt || {};
   log('file', { type: f.type, mb: f.size / 1048576, name: (f.name || '').slice(-30), proj: proj ? proj.id : undefined });
   if (S.busy) { S.stop = true; if (S.fin) S.fin(); }
+  S.phase = proj || opt.clip || opt.skipTrim ? 'analyze' : 'trim'; S.clipWant = opt.clip ? opt.want : null; S.pendingTrim = opt.trim || null;
+  if (!opt.clip && !opt.keepOrig) S.orig = null;
+  document.body.classList.toggle('trimming', S.phase === 'trim'); fit();
   S.file = f; S.pending = proj || null; S.projId = null; S.proj = null; S.videoId = proj ? proj.videoId : newId('v'); S.videoStored = !!proj;
   $('fname').textContent = proj ? proj.name + (proj.client ? ' · ' + proj.client : '') : (f.name || '');
   saveUI();
@@ -585,6 +604,7 @@ document.addEventListener('keydown', e => {
     for (let i = 0; i < (e.shiftKey ? 10 : 1); i++) stepFrame(d);
     e.preventDefault();
   }
+  else if (k === 'Enter' && S.phase === 'trim') click('cutGo');
   else if (k === 'i' || k === 'I') click('tin');
   else if (k === 'o' || k === 'O') click('tout');
   else if (k === 'n' || k === 'N') click('calib');
@@ -604,7 +624,23 @@ v.addEventListener('loadeddata', () => {
   log('diag', { W: S.W, H: S.H, dur: v.duration, rvfc: RVFC ? 1 : 0, px });
   if (S.pxBlocked) $('hint').textContent = 'Prehliadač nedovolí čítať obraz videa, analýza nepôjde. Pošli mi riadok nižšie.';
   else if (S.pending) restoreProject(S.pending);
-  else seekTo(S.tin + 0.001).then(() => autoDetect('load'));
+  else if (S.phase === 'trim') {
+    if (S.pendingTrim) { S.tin = S.pendingTrim.tin; S.tout = S.pendingTrim.tout; S.pendingTrim = null; trimUI(); }
+    setMode('idle'); $('hint').textContent = 'Krok 1 – strih: posuň začiatok a koniec na časovej osi (ťahaním okrajov alebo tlačidlami), potom Strihať a pokračovať.';
+    seekTo(S.tin + 0.001).then(refresh);
+  }
+  else {
+    // vystrihnuté video začína na kľúčovej snímke pred zvoleným začiatkom: predstih skryjeme
+    (async () => {
+      if (S.clipWant) {
+        const want = S.clipWant; S.clipWant = null;
+        const est = Math.max(0, v.duration - want);
+        S.tin = await matchOffset(est); S.tout = Math.min(v.duration, S.tin + want);
+        trimUI(); log('clip', { dur: v.duration, est, tin: S.tin });
+      }
+      await seekTo(S.tin + 0.001); autoDetect('load');
+    })();
+  }
 });
 $('newv').addEventListener('click', () => { v.pause(); $('file').value = ''; $('fname').textContent = ''; projCount(); $('app').hidden = true; $('pick').hidden = false; });
 v.addEventListener('loadedmetadata', () => {
@@ -618,7 +654,8 @@ v.addEventListener('loadedmetadata', () => {
 function fit() {
   if (!S.W) return;
   const desk = window.matchMedia('(min-width: 1000px)').matches, por = S.H > S.W * 1.05;
-  const mh = desk ? Math.max(320, window.innerHeight - (por ? 290 : 250)) : Math.max(280, window.innerHeight * 0.66);
+  const trim = document.body.classList.contains('trimming');
+  const mh = desk ? Math.max(320, window.innerHeight - (trim ? 330 : por ? 290 : 250)) : Math.max(280, window.innerHeight * (trim ? 0.58 : 0.66));
   // počítač: video na výšku = vlastný úzky stĺpec (graf a výsledky vedľa), na šírku = celá šírka (graf pod ním)
   $('app').classList.toggle('land', desk && !por);
   $('vcol').style.width = desk && por ? Math.max(440, Math.floor(mh * S.W / S.H)) + 'px' : '';
@@ -631,10 +668,10 @@ function fit() {
 const ro = new ResizeObserver(() => fit()); ro.observe($('wrap'));
 
 /* ---------- strih (úsek na analýzu) ---------- */
-const clampT = t => Math.max(S.tin, Math.min(S.tout - 0.001, t));
+const clampT = t => S.phase === 'trim' ? Math.max(0, Math.min((v.duration || 1) - 0.001, t)) : Math.max(S.tin, Math.min(S.tout - 0.001, t));
 function trimUI() {
   const d = v.duration || 1, sk = $('seek');
-  sk.min = S.tin; sk.max = S.tout;
+  if (S.phase === 'trim') { sk.min = 0; sk.max = d; } else { sk.min = S.tin; sk.max = S.tout; }
   const full = S.tin <= 0.001 && S.tout >= d - 0.001;
   $('tlbl').textContent = full ? `celé video · ${fmt(d, 2)} s` : `${fmt(S.tin, 2)} – ${fmt(S.tout, 2)} s · dĺžka ${fmt(S.tout - S.tin, 2)} s`;
   $('tsel').style.left = (100 * S.tin / d) + '%'; $('tsel').style.width = (100 * (S.tout - S.tin) / d) + '%';
@@ -645,10 +682,106 @@ function trimChanged() {
   else if (S.track.length) { S.track = S.track.filter(p => p.t >= S.tin - 1e-3 && p.t <= S.tout + 1e-3); compute(); }
   trimUI(); draw();
 }
-$('tin').addEventListener('click', () => { v.pause(); const t = v.currentTime; if (t >= S.tout - 0.05) S.tout = v.duration; S.tin = Math.max(0, t); trimChanged(); if (!S.track.length) autoDetect('tin'); });
+$('tin').addEventListener('click', () => { v.pause(); const t = v.currentTime; if (t >= S.tout - 0.05) S.tout = v.duration; S.tin = Math.max(0, t); trimChanged(); });
 $('tout').addEventListener('click', () => { v.pause(); const t = v.currentTime; if (t <= S.tin + 0.05) S.tin = 0; S.tout = Math.min(v.duration, t + 0.001); trimChanged(); });
 $('tclr').addEventListener('click', () => { S.tin = 0; S.tout = v.duration; trimChanged(); });
-$('tbar').addEventListener('pointerdown', e => { const r = $('tbar').getBoundingClientRect(); v.pause(); v.currentTime = Math.max(0, Math.min(v.duration - 0.001, (e.clientX - r.left) / r.width * v.duration)); });
+{
+  let dragEdge = null;
+  const tAt = e => { const r = $('tbar').getBoundingClientRect(); return Math.max(0, Math.min(v.duration - 0.001, (e.clientX - r.left) / r.width * v.duration)); };
+  $('tbar').addEventListener('pointerdown', e => {
+    v.pause();
+    const r = $('tbar').getBoundingClientRect(), px = t => r.left + t / v.duration * r.width;
+    if (S.phase === 'trim') {
+      const ds = Math.abs(e.clientX - px(S.tin)), de = Math.abs(e.clientX - px(S.tout));
+      if (Math.min(ds, de) < 22) { dragEdge = ds <= de ? 'in' : 'out'; try { $('tbar').setPointerCapture(e.pointerId); } catch (_) {} }
+    }
+    if (!dragEdge) v.currentTime = tAt(e); else moveEdge(e);
+    e.preventDefault();
+  });
+  const moveEdge = e => {
+    const t = tAt(e);
+    if (dragEdge === 'in') S.tin = Math.min(t, S.tout - 0.1); else S.tout = Math.max(t, S.tin + 0.1);
+    trimUI(); v.currentTime = dragEdge === 'in' ? S.tin : Math.max(S.tin, S.tout - 0.001);
+  };
+  $('tbar').addEventListener('pointermove', e => { if (dragEdge) moveEdge(e); });
+  const up = () => { if (dragEdge) { dragEdge = null; log('trimDrag', { tin: S.tin, tout: S.tout }); } };
+  $('tbar').addEventListener('pointerup', up); $('tbar').addEventListener('pointercancel', up);
+}
+
+/* ---------- skutočný strih videa (ffmpeg.wasm v zariadení, bez prepočtu obrazu) ---------- */
+let FF = null;
+// malý šedý náhľad snímky na porovnanie (presný začiatok po strihu)
+function grabThumb() {
+  const w = 48, h = Math.max(8, Math.round(48 * S.H / S.W)), c = grabThumb.c || (grabThumb.c = document.createElement('canvas')), x = c.getContext('2d', { willReadFrequently: true });
+  c.width = w; c.height = h; x.drawImage(v, 0, 0, w, h);
+  const d = x.getImageData(0, 0, w, h).data, g = new Float32Array(w * h);
+  for (let i = 0, j = 0; i < g.length; i++, j += 4) g[i] = d[j] + d[j + 1] + d[j + 2];
+  return g;
+}
+// po strihu začína video na kľúčovej snímke pred zvoleným začiatkom: nájdi snímku zhodnú so začiatkom
+async function matchOffset(est) {
+  const ref = S.refThumb; S.refThumb = null;
+  if (!ref) return est;
+  let best = est, bs = Infinity;
+  for (let k = -14; k <= 3; k++) {
+    const t = est + k / 60; if (t < 0 || t > v.duration - 0.02) continue;
+    await seekTo(t);
+    const g = grabThumb(); if (g.length !== ref.length) return est;
+    let sad = 0; for (let i = 0; i < g.length; i++) sad += Math.abs(g[i] - ref[i]);
+    if (sad < bs) { bs = sad; best = t; }
+  }
+  return best;
+}
+function loadScript(src) { return new Promise((res, rej) => { const sc = document.createElement('script'); sc.src = src; sc.onload = res; sc.onerror = () => rej(new Error('script ' + src)); document.head.appendChild(sc); }); }
+async function getFF(status) {
+  if (FF) return FF;
+  const base = new URL('ffmpeg/', location.href).href;
+  if (!window.FFmpegWASM) await loadScript(base + 'ffmpeg.js');
+  const ff = new window.FFmpegWASM.FFmpeg();
+  ff.on('log', ({ message }) => { if (/error|invalid/i.test(message)) log('fflog', { m: message.slice(0, 120) }); });
+  status('Pripravujem strihanie (prvýkrát sa sťahuje asi 31 MB, potom je v zariadení)…');
+  await ff.load({ coreURL: base + 'ffmpeg-core.js', wasmURL: base + 'ffmpeg-core.wasm' });
+  FF = ff; return ff;
+}
+async function doCut() {
+  const d = v.duration, full = S.tin <= 0.05 && S.tout >= d - 0.05;
+  const want = S.tout - S.tin;
+  if (full) { log('cut', { full: 1 }); enterAnalysis(); return; }
+  const btns = ['cutGo', 'cutAll', 'tin', 'tout', 'tclr'].map($);
+  btns.forEach(b => b.disabled = true);
+  const status = t => { $('hint').textContent = t; };
+  const a = performance.now();
+  try {
+    if (S.file.size > 600 * 1048576) throw new Error('video je príliš veľké na strih v zariadení');
+    await seekTo(S.tin + 0.001); S.refThumb = grabThumb();
+    const ff = await getFF(status);
+    status('Strihám video…');
+    const ext = (/\.(mov|mp4|m4v)$/i.exec(S.file.name || '') || [, 'mov'])[1].toLowerCase(), inN = 'in.' + ext, outN = 'out.' + ext;
+    await ff.writeFile(inN, new Uint8Array(await S.file.arrayBuffer()));
+    const rc = await ff.exec(['-ss', S.tin.toFixed(3), '-to', S.tout.toFixed(3), '-i', inN, '-map', '0:v:0', '-an', '-c', 'copy', '-avoid_negative_ts', 'make_zero', '-movflags', '+faststart', outN]);
+    if (rc !== 0) throw new Error('ffmpeg ' + rc);
+    const data = await ff.readFile(outN);
+    try { await ff.deleteFile(inN); await ff.deleteFile(outN); } catch (_) {}
+    if (!data || data.length < 1000) throw new Error('prázdny výsledok');
+    const base = (S.file.name || 'video').replace(/\.[^.]+$/, '');
+    const clip = new File([data], `${base}_strih_${fmt(S.tin, 1)}-${fmt(S.tout, 1)}s.${ext}`, { type: S.file.type || (ext === 'mov' ? 'video/quicktime' : 'video/mp4') });
+    log('cut', { ms: performance.now() - a, inMB: S.file.size / 1048576, outMB: clip.size / 1048576, want });
+    S.orig = { file: S.file, tin: S.tin, tout: S.tout };
+    loadFile(clip, null, { clip: true, want, keepOrig: true });
+    $('hint').textContent = `Vystrihnuté: ${fmt(want, 2)} s (${fmt(clip.size / 1048576, 1)} MB namiesto ${fmt(S.orig.file.size / 1048576, 1)} MB). Hľadám kotúč…`;
+  } catch (e) {
+    log('cutErr', { msg: String(e && e.message || e) });
+    status(/^script/.test(e && e.message || '') ? 'Skutočný strih je dostupný v aplikácii (performanceforsport.github.io/wl-analyzer). Tu pokračujem so zvoleným úsekom v pôvodnom videu.' : 'Video sa nepodarilo vystrihnúť (' + (e && e.message || 'chyba') + '). Pokračujem so zvoleným úsekom v pôvodnom videu.');
+    enterAnalysis();
+  } finally { btns.forEach(b => b.disabled = false); trimUI(); }
+}
+function enterAnalysis() {
+  S.phase = 'analyze'; document.body.classList.remove('trimming'); fit();
+  seekTo(S.tin + 0.001).then(() => autoDetect('cut'));
+}
+$('cutGo').addEventListener('click', doCut);
+$('cutAll').addEventListener('click', () => { S.tin = 0; S.tout = v.duration; trimUI(); enterAnalysis(); });
+$('retrim').addEventListener('click', () => { if (!S.orig) return; v.pause(); const o = S.orig; loadFile(o.file, null, { trim: { tin: o.tin, tout: o.tout } }); });
 
 function seekTo(t) {
   return new Promise(res => {
@@ -675,14 +808,14 @@ $('prev').addEventListener('click', () => stepFrame(-1));
 $('next').addEventListener('click', () => stepFrame(1));
 $('play').addEventListener('click', () => {
   if (S.busy) return;
-  if (v.paused) { if (v.currentTime < S.tin || v.currentTime >= S.tout - 0.01) v.currentTime = S.tin + 0.0005; v.playbackRate = +$('prate').value; v.play().catch(() => {}); loop(); }
+  if (v.paused) { if (S.phase !== 'trim' && (v.currentTime < S.tin || v.currentTime >= S.tout - 0.01)) v.currentTime = S.tin + 0.0005; v.playbackRate = +$('prate').value; v.play().catch(() => {}); loop(); }
   else v.pause();
 });
 v.addEventListener('play', () => { $('play').textContent = '❚❚'; });
 v.addEventListener('pause', () => { $('play').textContent = '▶︎'; });
 function loop() {
   if (v.paused || S.busy) return;
-  if (v.currentTime >= S.tout) { v.pause(); v.currentTime = S.tout - 0.001; return; }
+  if (S.phase !== 'trim' && v.currentTime >= S.tout) { v.pause(); v.currentTime = S.tout - 0.001; return; }
   refresh();
   if (RVFC) v.requestVideoFrameCallback(loop); else requestAnimationFrame(loop);
 }

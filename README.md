@@ -12,7 +12,7 @@ Videá sa nikam neodosielajú – všetko sa počíta v zariadení. Aplikácia f
 3. Spúšťaj ikonou **WL Analyzer** z plochy (celá obrazovka, bez lišty Safari).
 
 ## Ako sa používa
-1. **Vybrať video** – nahrávaj zboku, telefón na statíve kolmo na pohyb, 3–4 m od vzpierača, čo najviac fps (60–240).
+1. **Vybrať video** a **zostrihať** – po výbere sa otvorí krok Strih: potiahni začiatok a koniec na časovej osi (alebo tlačidlá / klávesy I, O) a stlač **Strihať a pokračovať**. Video sa naozaj vystrihne (bez prepočtu obrazu, kvalita ostáva), ďalej sa pracuje len s ním a uloží sa menšie. Nahrávaj zboku, telefón na statíve kolmo na pohyb, 3–4 m od vzpierača, čo najviac fps (60–240).
 2. Voliteľne nastav úsek (**[ Začiatok tu / Koniec tu ]**), cvik, hmotnosť činky, vzpierača a výšku.
 3. Kotúč sa **nájde automaticky** (žltý kruh). Ak nesedí: **Iný kotúč**, potiahni body, alebo **Označiť ručne**.
 4. **2. Analyzovať** → dráha činky farbená rýchlosťou, graf, metriky, upozornenia.
@@ -23,6 +23,9 @@ Videá sa nikam neodosielajú – všetko sa počíta v zariadení. Aplikácia f
 - Mierka: priemer kotúča (štandardne 450 mm).
 - Filter: Butterworth 4. rádu, 12 Hz, obojsmerne; rýchlosť a zrýchlenie z vyhladenej dráhy.
 - Metriky a referencie podľa Cunanan et al. 2020, Nagao et al. 2019, 2022.
+
+## Licencie
+Strih videa používa [ffmpeg.wasm](https://github.com/ffmpegwasm/ffmpeg.wasm) (`docs/ffmpeg/`): `@ffmpeg/ffmpeg` je pod licenciou MIT, `@ffmpeg/core` (FFmpeg skompilovaný do WebAssembly) pod GPL-2.0-or-later; zdrojový kód je na odkaze vyššie. Knižnica sa načíta až pri strihu ako samostatný súbor.
 
 ## Vývoj
 ```

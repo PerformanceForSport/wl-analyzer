@@ -67,6 +67,14 @@ button:focus-visible,select:focus-visible,input:focus-visible,.btn:focus-within{
 textarea{width:100%;height:140px;font:13px ui-monospace,monospace;background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:8px}
 .note{font-size:13px;color:var(--mute);margin-top:24px}
 [hidden]{display:none!important}
+/* krok strihu: len video a časová os; pri analýze sa ovládanie strihu skryje */
+body:not(.trimming) .tonly{display:none!important}
+body.trimming .side,body.trimming .mcol,body.trimming #p-set,body.trimming #p-act,body.trimming #p-tools,body.trimming #p-chart,body.trimming #p-res,body.trimming #p-data,body.trimming .note{display:none!important}
+body.trimming .tbar{height:30px;border-radius:8px}
+body.trimming .tbar i{opacity:.45;border-radius:6px;border-left:6px solid var(--red);border-right:6px solid var(--red)}
+body.trimming #tlbl{font-weight:600;color:var(--ink)}
+.big{min-height:52px;font-size:17px;padding:0 22px}
+@media(min-width:1000px){body.trimming .app{grid-template-columns:minmax(0,1fr);grid-template-areas:"v"}body.trimming .vcol{margin:0 auto;width:min(100%,900px)!important}}
 .hbtn{margin-left:auto;min-height:38px}
 #pickProj{min-height:48px;font-weight:600}
 .modal{position:fixed;inset:0;z-index:60;background:rgba(0,0,0,.45);display:grid;place-items:center;padding:12px}
@@ -135,7 +143,7 @@ kbd{font:600 12px ui-monospace,monospace;border:1px solid var(--line);border-bot
 </head>
 <body>
 <main>
-<header><h1>Weightlifting <b>Analyzer</b></h1><span class="ver">v0.2.0 · dráha a rýchlosť činky · prototyp</span><span id="fname" class="fname"></span><button id="projBtn" class="hbtn">Moje analýzy</button></header>
+<header><h1>Weightlifting <b>Analyzer</b></h1><span class="ver">v0.2.1 · dráha a rýchlosť činky · prototyp</span><span id="fname" class="fname"></span><button id="projBtn" class="hbtn">Moje analýzy</button></header>
 
 <section id="pick" class="pick">
   <label class="btn">Vybrať video<input id="file" type="file" accept="video/*"></label>
@@ -162,13 +170,17 @@ kbd{font:600 12px ui-monospace,monospace;border:1px solid var(--line);border-bot
       <input id="seek" type="range" min="0" max="1" step="0.001" value="0" aria-label="Pozícia vo videu">
       <span id="tm">0,000 s</span>
     </div>
-    <div class="tbar" id="tbar" aria-label="Celé video a vybraný úsek"><i id="tsel"></i><b id="tpos"></b></div>
-    <div class="row">
+    <div class="tbar tonly" id="tbar" aria-label="Celé video a vybraný úsek"><i id="tsel"></i><b id="tpos"></b></div>
+    <div class="row tonly">
       <span class="lbl">Úsek</span>
       <button id="tin" title="Začiatok úseku (I)">[ Začiatok tu</button>
       <button id="tout" title="Koniec úseku (O)">Koniec tu ]</button>
       <button id="tclr">Celé video</button>
       <span id="tlbl" class="ver"></span>
+    </div>
+    <div class="row tonly cutrow">
+      <button id="cutGo" class="pri big" title="Strihať a pokračovať (Enter)">Strihať a pokračovať</button>
+      <button id="cutAll">Použiť celé video</button>
     </div>
   </div>
  </div>
@@ -243,13 +255,15 @@ kbd{font:600 12px ui-monospace,monospace;border:1px solid var(--line);border-bot
       <button id="clr">Vymazať kresby</button>
       <button data-m="fix" id="fix" disabled>Opraviť bod</button>
       <button id="rerun" hidden>Sledovať odtiaľto</button>
+      <button id="retrim" hidden>Zmeniť strih</button>
       <button id="newv">Iné video</button>
     </div>
     <details class="desk"><summary class="ver">Klávesové skratky</summary>
       <div class="keys">
         <span><kbd>medzerník</kbd></span><span>prehrať / zastaviť</span>
         <span><kbd>←</kbd> <kbd>→</kbd></span><span>snímka späť / dopredu (so Shift o 10)</span>
-        <span><kbd>I</kbd> <kbd>O</kbd></span><span>začiatok / koniec úseku</span>
+        <span><kbd>I</kbd> <kbd>O</kbd></span><span>pri strihu: začiatok / koniec</span>
+        <span><kbd>Enter</kbd></span><span>pri strihu: strihať a pokračovať</span>
         <span><kbd>N</kbd></span><span>nájsť kotúč na tejto snímke</span>
         <span><kbd>A</kbd></span><span>analyzovať</span>
         <span><kbd>U</kbd> <kbd>L</kbd></span><span>uhol / čiara</span>

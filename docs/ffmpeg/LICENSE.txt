@@ -1,0 +1,3 @@
+FFmpeg (ffmpeg-core.js, ffmpeg-core.wasm) – @ffmpeg/core 0.12.10, GPL-2.0-or-later.
+ffmpeg.js, 814.ffmpeg.js – @ffmpeg/ffmpeg 0.12.15, MIT.
+Zdrojový kód: https://github.com/ffmpegwasm/ffmpeg.wasm a https://ffmpeg.org
