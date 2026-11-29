@@ -8,7 +8,7 @@ const S = { tin: 0, tout: 0, loupe: null, W: 0, H: 0, k: 1, cal: null, track: []
 const fmt = P.fmt;
 
 /* ---------- diagnostický záznam (ukladá sa do databázy artefaktu, číta ho Claude) ---------- */
-const VER = '0.3.2';
+const VER = '0.3.3';
 const SID = new Date().toISOString().slice(0, 19).replace(/[-:T]/g, '') + '-' + Math.random().toString(36).slice(2, 6);
 const LOG = []; let logDirty = false, dbDoc = null, flushing = false;
 function log(ev, data) {
@@ -74,6 +74,26 @@ function ui() {
 }
 
 /* ---------- video ---------- */
+// späť na výber videa
+function goHome() {
+  const b = $('backBtn'), unsaved = S.res && S.track.length && (!S.proj || S.dirty);
+  if (unsaved && b.dataset.sure !== '1') {
+    b.dataset.sure = '1'; b.textContent = 'Analýza nie je uložená – naozaj späť?'; b.classList.add('danger');
+    setTimeout(() => { b.dataset.sure = ''; b.textContent = '← Iné video'; b.classList.remove('danger'); }, 4000);
+    return;
+  }
+  b.dataset.sure = ''; b.textContent = '← Iné video'; b.classList.remove('danger');
+  S.gen = (S.gen || 0) + 1;
+  if (S.busy) { S.stop = true; if (S.fin) S.fin(); }
+  v.pause(); v.removeAttribute('src'); v.load();
+  if (S.url) { URL.revokeObjectURL(S.url); S.url = null; }
+  Object.assign(S, { file: null, orig: null, proj: null, projId: null, pending: null, cal: null, track: [], res: null, draw: [], tmp: [], cands: [], dirty: false, phase: 'trim' });
+  document.body.classList.remove('trimming');
+  $('app').hidden = true; $('pick').hidden = false; b.hidden = true;
+  $('fname').textContent = ''; $('file').value = '';
+  stepsUI(); setMode('idle'); saveUI(); projCount(); window.scrollTo(0, 0);
+  log('home', {});
+}
 $('file').addEventListener('change', e => {
   const f = e.target.files && e.target.files[0]; if (!f) { log('file', { none: 1 }); return; }
   loadFile(f);
@@ -85,7 +105,7 @@ function loadFile(f, proj, opt) {
   S.phase = proj || opt.clip || opt.skipTrim ? 'analyze' : 'trim'; S.clipWant = opt.clip ? opt.want : null; S.pendingTrim = opt.trim || null;
   if (!opt.clip && !opt.keepOrig) S.orig = null;
   document.body.classList.toggle('trimming', S.phase === 'trim'); stepsUI(); fit();
-  S.file = f; S.pending = proj || null; S.projId = null; S.proj = null; S.videoId = proj ? proj.videoId : newId('v'); S.videoStored = !!proj;
+  S.gen = (S.gen || 0) + 1; $('backBtn').hidden = false; S.file = f; S.pending = proj || null; S.projId = null; S.proj = null; S.videoId = proj ? proj.videoId : newId('v'); S.videoStored = !!proj;
   $('fname').textContent = proj ? proj.name + (proj.client ? ' · ' + proj.client : '') : (f.name || '');
   saveUI();
   if (S.url) URL.revokeObjectURL(S.url);
@@ -273,7 +293,7 @@ async function doCut() {
   const btns = ['cutGo', 'cutAll', 'tin', 'tout', 'tclr'].map($);
   btns.forEach(b => b.disabled = true);
   const status = t => { $('hint').textContent = t; };
-  const a = performance.now();
+  const a = performance.now(), gen = S.gen;
   try {
     if (S.file.size > 600 * 1048576) throw new Error('video je príliš veľké na strih v zariadení');
     await seekTo(S.tin + 0.001); S.refThumb = grabThumb();
@@ -288,11 +308,13 @@ async function doCut() {
     if (!data || data.length < 1000) throw new Error('prázdny výsledok');
     const base = (S.file.name || 'video').replace(/\.[^.]+$/, '');
     const clip = new File([data], `${base}_strih_${fmt(S.tin, 1)}-${fmt(S.tout, 1)}s.${ext}`, { type: S.file.type || (ext === 'mov' ? 'video/quicktime' : 'video/mp4') });
+    if (gen !== S.gen) { log('cut', { aborted: 1 }); return; }
     log('cut', { ms: performance.now() - a, inMB: S.file.size / 1048576, outMB: clip.size / 1048576, want });
     S.orig = { file: S.file, tin: S.tin, tout: S.tout };
     loadFile(clip, null, { clip: true, want, keepOrig: true });
     $('hint').textContent = `Vystrihnuté: ${fmt(want, 2)} s (${fmt(clip.size / 1048576, 1)} MB namiesto ${fmt(S.orig.file.size / 1048576, 1)} MB). Hľadám kotúč…`;
   } catch (e) {
+    if (gen !== S.gen) return;
     log('cutErr', { msg: String(e && e.message || e) });
     status(/^script/.test(e && e.message || '') ? 'Skutočný strih je dostupný v aplikácii (performanceforsport.github.io/wl-analyzer). Tu pokračujem so zvoleným úsekom v pôvodnom videu.' : 'Video sa nepodarilo vystrihnúť (' + (e && e.message || 'chyba') + '). Pokračujem so zvoleným úsekom v pôvodnom videu.');
     enterAnalysis();
@@ -1126,6 +1148,7 @@ $('sNew').addEventListener('click', () => doSave(true));
 $('sCancel').addEventListener('click', () => { $('saveDlg').hidden = true; });
 $('saveDlg').addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.tagName === 'INPUT') { e.preventDefault(); doSave(false); } if (e.key === 'Escape') $('saveDlg').hidden = true; });
 $('projBtn').addEventListener('click', openList);
+$('backBtn').addEventListener('click', goHome);
 $('pickProj').addEventListener('click', openList);
 $('pClose').addEventListener('click', () => { $('projDlg').hidden = true; });
 $('pSearch').addEventListener('input', renderList);
