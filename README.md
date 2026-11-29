@@ -4,7 +4,7 @@ Analýza vzpierania z videa priamo v telefóne alebo počítači: dráha a rých
 
 **Aplikácia:** https://performanceforsport.github.io/wl-analyzer/
 
-Videá sa nikam neodosielajú – všetko sa počíta v zariadení. Aplikácia funguje aj offline.
+Všetko sa počíta v zariadení a aplikácia funguje aj offline. Videá idú na internet len vtedy, keď sa prihlásiš na synchronizáciu (vlastný súkromný účet).
 
 ## Inštalácia do iPhonu
 1. Otvor adresu vyššie v **Safari**.
@@ -26,6 +26,7 @@ Videá sa nikam neodosielajú – všetko sa počíta v zariadení. Aplikácia f
 
 ## Licencie
 Strih videa používa [ffmpeg.wasm](https://github.com/ffmpegwasm/ffmpeg.wasm) (`docs/ffmpeg/`): `@ffmpeg/ffmpeg` je pod licenciou MIT, `@ffmpeg/core` (FFmpeg skompilovaný do WebAssembly) pod GPL-2.0-or-later; zdrojový kód je na odkaze vyššie. Knižnica sa načíta až pri strihu ako samostatný súbor.
+Synchronizácia používa [supabase-js](https://github.com/supabase/supabase-js) 2.119.2 (`docs/vendor/supabase.js`, MIT).
 
 ## Vývoj
 ```
@@ -37,6 +38,6 @@ tests/           – test výpočtov + generátory umelých videí so známou dr
 ```
 Po zmene v `src/` spusti `./build.sh` a nahraj zmeny; GitHub Pages zverejní novú verziu do minúty.
 
-Uložené analýzy: tlačidlo **Uložiť analýzu** (Cmd/Ctrl+S) a **Moje analýzy** – ukladajú sa len v danom zariadení (IndexedDB), spolu s videom.
+Uložené analýzy: tlačidlo **Uložiť analýzu** (Cmd/Ctrl+S) a **Moje analýzy** – ukladajú sa v zariadení (IndexedDB), spolu s videom. Po prihlásení v **Moje analýzy** (účet z trénerskej appky Performance For Sport) sa automaticky synchronizujú medzi telefónom a počítačom cez Supabase: analýzy v tabuľke `wl_analyses`, videá v súkromnom úložisku `wl-videos` (max. 50 MB na video). Prípravu databázy urobí raz súbor `supabase/wl_sync.sql` (Supabase → SQL Editor).
 
 Stav: prototyp v0.2 – pozri špecifikáciu v projekte Trénerská aplikácia.

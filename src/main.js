@@ -8,7 +8,7 @@ const S = { tin: 0, tout: 0, loupe: null, W: 0, H: 0, k: 1, cal: null, track: []
 const fmt = P.fmt;
 
 /* ---------- diagnostický záznam (ukladá sa do databázy artefaktu, číta ho Claude) ---------- */
-const VER = '0.2.2';
+const VER = '0.3.0';
 const SID = new Date().toISOString().slice(0, 19).replace(/[-:T]/g, '') + '-' + Math.random().toString(36).slice(2, 6);
 const LOG = []; let logDirty = false, dbDoc = null, flushing = false;
 function log(ev, data) {
@@ -852,6 +852,148 @@ const DB = (() => {
     del: (st, key) => tx(st, 'readwrite', o => o.delete(key))
   };
 })();
+/* ---------- synchronizácia cez internet: Supabase z trénerskej appky (účet trénera) ---------- */
+// verejná adresa a verejný kľúč databázy (sú v každom prehliadači, dáta chránia pravidlá v databáze a prihlásenie)
+const SB_URL = 'https://njakrgkakaqcasxqizdo.supabase.co', SB_KEY = 'sb_publishable_8DcAUPRx4Og6vR4G1YR9Vw_hDQLf0Gt';
+const VMAX = 50 * 1048576; // limit súboru v bezplatnom Supabase
+const Cloud = (() => {
+  let sb = null, lib = null, user = null, busy = null, again = false, lastAt = 0, stat = '', synced = {};
+  try { synced = JSON.parse(localStorage.getItem('wla-synced') || '{}'); } catch (_) {}
+  const keep = () => { try { localStorage.setItem('wla-synced', JSON.stringify(synced)); } catch (_) {} };
+  const dels = () => { try { return JSON.parse(localStorage.getItem('wla-del') || '{}'); } catch (_) { return {}; } };
+  const setDels = d => { try { localStorage.setItem('wla-del', JSON.stringify(d)); } catch (_) {} };
+  const say = t => { stat = t; cloudUI(); };
+  const loadLib = () => lib || (lib = new Promise((res, rej) => {
+    if (window.supabase && window.supabase.createClient) return res(window.supabase);
+    const s = document.createElement('script'); s.src = 'vendor/supabase.js';
+    s.onload = () => window.supabase && window.supabase.createClient ? res(window.supabase) : rej(new Error('knižnica'));
+    s.onerror = () => { lib = null; rej(new Error('knižnica sa nenačítala')); };
+    document.head.appendChild(s);
+  }));
+  async function client() {
+    if (sb) return sb;
+    const L = await loadLib();
+    sb = L.createClient(SB_URL, SB_KEY, { auth: { persistSession: true, autoRefreshToken: true, storageKey: 'wla-auth', detectSessionInUrl: false } });
+    const { data } = await sb.auth.getSession(); user = data && data.session ? data.session.user : null;
+    sb.auth.onAuthStateChange((ev, ses) => { user = ses ? ses.user : null; cloudUI(); saveUI(); });
+    return sb;
+  }
+  const msg = e => {
+    const t = String(e && (e.message || e.error_description || e.error) || e || '');
+    if (/Invalid login/i.test(t)) return 'Nesprávny e-mail alebo heslo.';
+    if (/Email not confirmed/i.test(t)) return 'E-mail ešte nie je potvrdený.';
+    if (/row-level security|violates|Unauthorized|403/i.test(t)) return 'Tento účet nemá povolené ukladanie (zatiaľ len tréner).';
+    if (/wl_analyses|PGRST205|42P01|Bucket not found/i.test(t)) return 'V databáze ešte chýba príprava – spusti súbor wl_sync.sql v Supabase.';
+    if (/Failed to fetch|NetworkError|Load failed|network/i.test(t)) return 'Bez internetu – synchronizuje sa, keď bude pripojenie.';
+    if (/maximum allowed size|Payload too large|413/i.test(t)) return 'Video je väčšie ako 50 MB, do cloudu ide len analýza.';
+    return t || 'chyba';
+  };
+  const ext = (b, p) => { const n = (p.file && p.file.name || b.name || '').toLowerCase(), t = b.type || (p.file && p.file.type) || ''; return /\.mov$/.test(n) || /quicktime/.test(t) ? 'mov' : /webm/.test(t) ? 'webm' : 'mp4'; };
+  const ctype = (b, p) => b.type || (p.file && p.file.type) || (ext(b, p) === 'mov' ? 'video/quicktime' : 'video/mp4');
+  async function localDel(p, all) {
+    await DB.del('projects', p.id);
+    if (!all.some(q => q.id !== p.id && q.videoId === p.videoId)) await DB.del('videos', p.videoId);
+    delete synced[p.id];
+  }
+  async function push(p, rows) {
+    const uid = user.id;
+    let vpath = p.vpath || null;
+    if (!vpath) { const o = rows.find(r => r.video_id === p.videoId && r.video_path && !r.deleted); if (o) vpath = o.video_path; }
+    if (!vpath) {
+      const b = await DB.get('videos', p.videoId);
+      if (b && b.size <= VMAX) {
+        const path = `${uid}/${p.videoId}.${ext(b, p)}`;
+        say('Nahrávam video: ' + p.name + ' (' + fmt(b.size / 1048576, 1) + ' MB)…');
+        const { error } = await sb.storage.from('wl-videos').upload(path, b, { upsert: true, contentType: ctype(b, p) });
+        if (error) throw error;
+        vpath = path;
+      }
+    }
+    const data = Object.assign({}, p); delete data.vpath;
+    const { error } = await sb.from('wl_analyses').upsert({ owner_id: uid, id: p.id, video_id: p.videoId, video_path: vpath, updated: p.updated, deleted: false, data }, { onConflict: 'owner_id,id' });
+    if (error) throw error;
+    if (vpath !== (p.vpath || null)) { const cur = await DB.get('projects', p.id); if (cur && cur.updated === p.updated) await DB.put('projects', Object.assign(cur, { vpath })); }
+    synced[p.id] = p.updated;
+  }
+  async function pushDel(id, r, rows) {
+    const { error } = await sb.from('wl_analyses').update({ deleted: true, data: null, updated: Date.now() }).eq('owner_id', user.id).eq('id', id);
+    if (error) throw error;
+    if (r.video_path && !rows.some(q => q.id !== id && !q.deleted && q.video_path === r.video_path)) await sb.storage.from('wl-videos').remove([r.video_path]);
+    r.deleted = true;
+  }
+  async function run() {
+    if (!user) return;
+    say('Synchronizujem…');
+    const { data: rows, error } = await sb.from('wl_analyses').select('id,video_id,video_path,updated,deleted');
+    if (error) throw error;
+    const R = new Map(rows.map(r => [r.id, r]));
+    // 1) vymazané v tomto zariadení → vymazať aj v cloude
+    const D = dels();
+    for (const id of Object.keys(D)) { const r = R.get(id); if (r && !r.deleted && r.updated <= D[id]) await pushDel(id, r, rows); delete D[id]; setDels(D); }
+    // 2) z tohto zariadenia do cloudu
+    let all = await DB.all('projects'), up = 0, down = 0, gone = 0;
+    for (const p of all.slice()) {
+      const r = R.get(p.id);
+      if (r && r.deleted && r.updated >= p.updated) { await localDel(p, all); all = all.filter(q => q.id !== p.id); gone++; continue; }
+      if (!r || r.deleted || r.updated < p.updated) { await push(p, rows); up++; continue; }
+      if (r.updated === p.updated) {
+        synced[p.id] = p.updated;
+        if (!r.video_path && !p.vpath) { const b = await DB.get('videos', p.videoId); if (b && b.size <= VMAX) { await push(p, rows); up++; } }
+        else if (r.video_path && p.vpath !== r.video_path) await DB.put('projects', Object.assign(p, { vpath: r.video_path }));
+      }
+    }
+    // 3) z cloudu do tohto zariadenia (videá sa stiahnu až pri otvorení)
+    const L = new Map(all.map(p => [p.id, p]));
+    const need = rows.filter(r => !r.deleted && (!L.has(r.id) || L.get(r.id).updated < r.updated)).map(r => r.id);
+    for (let i = 0; i < need.length; i += 20) {
+      say('Sťahujem analýzy… ' + Math.min(i + 20, need.length) + '/' + need.length);
+      const { data: got, error: e2 } = await sb.from('wl_analyses').select('id,video_path,updated,data').in('id', need.slice(i, i + 20));
+      if (e2) throw e2;
+      for (const r of got) { if (!r.data) continue; const p = Object.assign({}, r.data, { id: r.id, updated: r.updated, vpath: r.video_path || null }); await DB.put('projects', p); synced[r.id] = r.updated; down++; }
+    }
+    keep(); lastAt = Date.now();
+    const parts = [up && 'nahrané ' + up, down && 'stiahnuté ' + down, gone && 'vymazané ' + gone].filter(Boolean);
+    say('Synchronizované ' + new Date().toLocaleTimeString('sk-SK', { hour: '2-digit', minute: '2-digit' }) + (parts.length ? ' (' + parts.join(', ') + ')' : ''));
+    log('sync', { up, down, gone, rows: rows.length });
+    if (up || down || gone) { projCount(); if (!$('projDlg').hidden) { S.plist = (await DB.all('projects')).sort((a, b) => b.updated - a.updated); renderList(); } }
+    saveUI();
+  }
+  function sync() {
+    if (!user) return Promise.resolve();
+    if (busy) { again = true; return busy; }
+    busy = run().catch(e => { keep(); say(msg(e)); log('syncErr', { msg: String(e && e.message || e) }); })
+      .finally(() => { busy = null; if (again) { again = false; sync(); } });
+    return busy;
+  }
+  return {
+    user: () => user, status: () => stat, isSynced: id => id in synced,
+    async init() { if (!localStorage.getItem('wla-auth')) return; try { await client(); cloudUI(); saveUI(); if (user) sync(); } catch (e) { say(msg(e)); } },
+    async signIn(email, password) {
+      await client();
+      const { data, error } = await sb.auth.signInWithPassword({ email, password });
+      if (error) throw new Error(msg(error));
+      user = data.user; cloudUI(); saveUI(); log('signin', {}); sync();
+    },
+    async signOut() { try { await client(); await sb.auth.signOut(); } catch (_) {} user = null; synced = {}; keep(); stat = ''; cloudUI(); saveUI(); if (!$('projDlg').hidden) renderList(); },
+    sync, soon() { if (user && Date.now() - lastAt > 20000) sync(); },
+    forget(id) { const d = dels(); d[id] = Date.now(); setDels(d); delete synced[id]; keep(); },
+    async video(p) {
+      await client(); if (!user) throw new Error('nie si prihlásený');
+      const { data, error } = await sb.storage.from('wl-videos').download(p.vpath);
+      if (error) throw new Error(msg(error));
+      const f = new File([data], p.file && p.file.name || 'video.' + (/\.mov$/i.test(p.vpath) ? 'mov' : 'mp4'), { type: data.type || p.file && p.file.type || 'video/mp4' });
+      await DB.put('videos', f, p.videoId);
+      return f;
+    }
+  };
+})();
+function cloudUI() {
+  const u = Cloud.user(), st = Cloud.status();
+  if (!$('cIn')) return;
+  $('cIn').hidden = !u; $('cOut').hidden = !!u;
+  if (u) { $('cWho').textContent = 'Prihlásený: ' + (u.email || ''); $('cStat').textContent = st; }
+  else $('cMsg').textContent = st && !/Synchroniz/.test(st) ? st : '';
+}
 const KIND_NAME = { trh: 'Trh', prem: 'Prem', vytah: 'Výťah', nadhod: 'Nadhod', drep: 'Drep', pozdvih: 'Pozdvih' };
 const SETTINGS = ['kind', 'facing', 'floor', 'plate', 'barkg', 'bodykg', 'hcm', 'arate', 'prate'];
 const getSet = () => Object.fromEntries(SETTINGS.map(id => [id, $(id).type === 'checkbox' ? $(id).checked : $(id).value]));
@@ -859,7 +1001,7 @@ const setSet = o => { for (const id of SETTINGS) if (o && id in o) { if ($(id).t
 const fdate = t => new Date(t).toLocaleDateString('sk-SK', { day: 'numeric', month: 'numeric', year: 'numeric' });
 function saveUI() {
   $('save').disabled = !S.res || S.busy;
-  $('savedAs').textContent = S.proj ? 'Uložené: ' + S.proj.name + (S.dirty ? ' · neuložené zmeny' : '') : '';
+  $('savedAs').textContent = S.proj ? 'Uložené: ' + S.proj.name + (S.dirty ? ' · neuložené zmeny' : Cloud.user() ? (Cloud.isSynced(S.proj.id) ? ' · aj v cloude' : ' · čaká na synchronizáciu') : '') : '';
 }
 function thumb() {
   const c = document.createElement('canvas'), w = 160, h = Math.round(160 * S.H / S.W);
@@ -874,6 +1016,7 @@ function openSave() {
   $('sClient').value = p ? p.client || '' : (localStorage.getItem('wla-lastClient') || '');
   $('sNote').value = p ? p.note || '' : '';
   $('sNew').hidden = !p; $('sMsg').textContent = '';
+  $('sInfo').textContent = 'Uloží sa video, úsek, kalibrácia, dráha, kresby, nastavenia aj výsledky – ' + (Cloud.user() ? 'v tomto zariadení a cez internet aj v tvojich ďalších zariadeniach.' : 'len v tomto zariadení. (Pre telefón aj počítač sa prihlás v Moje analýzy.)');
   $('saveDlg').hidden = false; $('sName').focus();
   log('saveDlg', { proj: !!p });
 }
@@ -898,6 +1041,7 @@ async function doSave(asNew) {
     $('fname').textContent = name + (client ? ' · ' + client : '');
     $('saveDlg').hidden = true; saveUI(); projCount();
     $('hint').textContent = 'Analýza uložená: ' + name + '. Nájdeš ju v Moje analýzy.';
+    Cloud.sync();
     log('saved', { id: proj.id, asNew: !!asNew, pts: S.track.length });
   } catch (e) {
     log('saveErr', { msg: String(e && e.message || e) });
@@ -915,6 +1059,7 @@ async function openList() {
   catch (e) { $('pList').innerHTML = '<p>Ukladanie tu nie je dostupné. Otvor aplikáciu z ikony na ploche alebo na adrese performanceforsport.github.io/wl-analyzer.</p>'; return; }
   try { const est = await navigator.storage.estimate(); $('pStore').textContent = `Zaberá ${fmt(est.usage / 1048576, 0)} MB z ${fmt(est.quota / 1073741824, 1)} GB dostupných v tomto zariadení.`; } catch (_) { $('pStore').textContent = ''; }
   S.plist = list.sort((a, b) => b.updated - a.updated); renderList();
+  cloudUI(); Cloud.sync();
 }
 function renderList() {
   const q = ($('pSearch').value || '').trim().toLowerCase();
@@ -924,15 +1069,20 @@ function renderList() {
     const u = p.sum || {};
     const met = [u.vmax != null ? fmt(u.vmax) + ' m/s' : '', u.ymax != null ? fmt(u.ymax) + ' m' : '', u.drop != null ? 'pokles ' + fmt(u.drop * 100, 1) + ' cm' : '', u.pmax != null ? fmt(u.pmax, 0) + ' W' : ''].filter(Boolean).join(' · ');
     return `<li data-id="${esc(p.id)}">${p.thumb ? `<img src="${esc(p.thumb)}" alt="">` : '<span class="noimg"></span>'}
-      <div class="pi"><b>${esc(p.name)}</b><span>${esc(p.client || 'bez klienta')} · ${esc(fdate(p.updated))}</span><span>${esc(met)}</span>${p.note ? `<span class="pn">${esc(p.note)}</span>` : ''}</div>
+      <div class="pi"><b>${esc(p.name)}</b><span>${esc(p.client || 'bez klienta')} · ${esc(fdate(p.updated))}${Cloud.user() ? (Cloud.isSynced(p.id) ? ' · ☁ v cloude' : ' · čaká na sync') : ''}</span><span>${esc(met)}</span>${p.note ? `<span class="pn">${esc(p.note)}</span>` : ''}</div>
       <div class="pb"><button data-a="open">Otvoriť</button><button data-a="del">Vymazať</button></div></li>`;
   }).join('');
 }
 async function openProject(id) {
   try {
     const p = await DB.get('projects', id); if (!p) return;
-    const blob = await DB.get('videos', p.videoId);
-    if (!blob) { $('pList').insertAdjacentHTML('afterbegin', '<p>Video k tejto analýze sa nenašlo.</p>'); return; }
+    let blob = await DB.get('videos', p.videoId);
+    if (!blob && p.vpath) {
+      const b = $('pList').querySelector(`li[data-id="${CSS.escape(id)}"] [data-a="open"]`); if (b) { b.disabled = true; b.textContent = 'Sťahujem video…'; }
+      try { blob = await Cloud.video(p); }
+      catch (e) { if (b) { b.disabled = false; b.textContent = 'Otvoriť'; } $('pList').insertAdjacentHTML('afterbegin', `<p>Video sa nepodarilo stiahnuť (${esc(e && e.message || e)}). Skontroluj internet a prihlásenie.</p>`); return; }
+    }
+    if (!blob) { $('pList').insertAdjacentHTML('afterbegin', '<p>Video k tejto analýze nie je v tomto zariadení' + (Cloud.user() ? ' ani v cloude (bolo väčšie ako 50 MB alebo sa ešte nenahralo). Otvor ju v zariadení, kde si ju uložil.' : '. Ak si ju uložil v inom zariadení, prihlás sa hore.') + '</p>'); return; }
     $('projDlg').hidden = true;
     setSet(p.set);
     loadFile(blob, p);
@@ -953,10 +1103,11 @@ async function delProject(id, li) {
   if (b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = 'Naozaj vymazať?'; b.classList.add('danger'); setTimeout(() => { if (b.isConnected) { b.dataset.sure = ''; b.textContent = 'Vymazať'; b.classList.remove('danger'); } }, 4000); return; }
   try {
     const p = await DB.get('projects', id); await DB.del('projects', id);
-    const rest = (await DB.all('projects')).filter(q => q.videoId === p.videoId);
-    if (!rest.length) await DB.del('videos', p.videoId);
+    const rest = p ? (await DB.all('projects')).filter(q => q.videoId === p.videoId) : [];
+    if (p && !rest.length) await DB.del('videos', p.videoId);
     if (S.projId === id) { S.proj = null; S.projId = null; S.videoStored = !!rest.length; saveUI(); }
-    S.plist = S.plist.filter(q => q.id !== id); renderList(); projCount(); log('deleted', { id });
+    Cloud.forget(id);
+    S.plist = S.plist.filter(q => q.id !== id); renderList(); projCount(); log('deleted', { id }); Cloud.sync();
   } catch (e) { log('delErr', { msg: String(e && e.message || e) }); }
 }
 $('save').addEventListener('click', openSave);
@@ -972,7 +1123,21 @@ $('pList').addEventListener('click', e => { const b = e.target.closest('button[d
 document.addEventListener('keydown', e => { if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's' && !$('app').hidden) { e.preventDefault(); if (!$('save').disabled) openSave(); } if (e.key === 'Escape') { $('projDlg').hidden = true; } });
 // zmena po uložení = neuložené zmeny
 ['kind', 'facing', 'floor', 'plate', 'barkg', 'bodykg', 'hcm'].forEach(id => $(id).addEventListener('change', () => { if (S.proj) { S.dirty = true; saveUI(); } }));
-projCount();
+// prihlásenie a synchronizácia
+$('cForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  const em = $('cEmail').value.trim(), pw = $('cPass').value;
+  if (!em || !pw) { $('cMsg').textContent = 'Zadaj e-mail a heslo.'; return; }
+  $('cGo').disabled = true; $('cMsg').textContent = 'Prihlasujem…';
+  try { await Cloud.signIn(em, pw); $('cPass').value = ''; $('cMsg').textContent = ''; if (!$('projDlg').hidden) renderList(); }
+  catch (er) { $('cMsg').textContent = er && er.message || String(er); }
+  $('cGo').disabled = false;
+});
+$('cSync').addEventListener('click', () => Cloud.sync());
+$('cLogout').addEventListener('click', () => Cloud.signOut());
+window.addEventListener('online', () => Cloud.sync());
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') Cloud.soon(); });
+projCount(); Cloud.init();
 
 setMode('idle'); metrics();
 }

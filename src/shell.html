@@ -86,9 +86,13 @@ body.trimming #tlbl{font-weight:600;color:var(--ink)}
 .modal{position:fixed;inset:0;z-index:60;background:rgba(0,0,0,.45);display:grid;place-items:center;padding:12px}
 .sheet{background:var(--card);color:var(--ink);border-radius:16px;width:min(520px,100%);max-height:88vh;overflow:auto;padding:16px 18px;box-shadow:0 20px 60px rgba(0,0,0,.35)}
 .sheet.wide{width:min(760px,100%)}
+.cloud{border:1px solid var(--line,rgba(127,127,127,.25));border-radius:12px;padding:10px 12px;margin:0 0 10px}
+.cloud b{display:block;font-weight:600}.cloud .ver{display:block}
+.cloud form{margin-top:8px;gap:8px;flex-wrap:wrap}.cloud form input{flex:1 1 160px;min-width:0}
+.cloud #cIn{align-items:center;gap:8px;flex-wrap:wrap}.cloud .cwho{flex:1 1 200px;min-width:0;overflow-wrap:anywhere}.cdot{width:10px;height:10px;border-radius:50%;background:#2fa84f;flex:none}
 .sheet h3{font:600 22px/1.1 'Barlow Condensed',sans-serif;margin:0 0 10px;display:block}
 .fl{display:grid;gap:4px;font-size:14px;color:var(--mute);margin:8px 0}
-.fl input,#pSearch{font:16px Inter,system-ui,sans-serif;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:10px;min-height:44px;padding:0 12px;width:100%}
+.fl input,#pSearch,.cloud form input{font:16px Inter,system-ui,sans-serif;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:10px;min-height:44px;padding:0 12px;width:100%}
 .plist{list-style:none;padding:0;margin:12px 0;display:grid;gap:8px}
 .plist li{display:grid;grid-template-columns:64px minmax(0,1fr) auto;gap:12px;align-items:center;border:1px solid var(--line);border-radius:12px;padding:8px}
 .plist img,.plist .noimg{width:64px;height:80px;object-fit:cover;border-radius:8px;background:#000;display:block}
@@ -149,7 +153,7 @@ kbd{font:600 12px ui-monospace,monospace;border:1px solid var(--line);border-bot
 </head>
 <body>
 <main>
-<header><h1>Weightlifting <b>Analyzer</b></h1><span class="ver">v0.2.2 · dráha a rýchlosť činky · prototyp</span><span id="fname" class="fname"></span><button id="projBtn" class="hbtn">Moje analýzy</button></header>
+<header><h1>Weightlifting <b>Analyzer</b></h1><span class="ver">v0.3.0 · dráha a rýchlosť činky · prototyp</span><span id="fname" class="fname"></span><button id="projBtn" class="hbtn">Moje analýzy</button></header>
 <ol id="steps" class="steps" hidden><li id="st1"><b>1</b> Strih</li><li id="st2"><b>2</b> Analýza</li></ol>
 
 <section id="pick" class="pick">
@@ -287,11 +291,19 @@ kbd{font:600 12px ui-monospace,monospace;border:1px solid var(--line);border-bot
   <label class="fl">Klient<input id="sClient" type="text" autocomplete="off" placeholder="meno klienta"></label>
   <label class="fl">Názov<input id="sName" type="text" autocomplete="off"></label>
   <label class="fl">Poznámka<input id="sNote" type="text" autocomplete="off" placeholder="napr. pocitovo ľahké, skoro skrčené ruky"></label>
-  <p class="ver">Uloží sa video, úsek, kalibrácia, dráha, kresby, nastavenia aj výsledky – len v tomto zariadení.</p>
+  <p id="sInfo" class="ver">Uloží sa video, úsek, kalibrácia, dráha, kresby, nastavenia aj výsledky – len v tomto zariadení.</p>
   <div class="row"><button id="sOk" class="pri">Uložiť</button><button id="sNew" hidden>Uložiť ako novú</button><button id="sCancel">Zrušiť</button><span id="sMsg" class="ver"></span></div>
 </div></div>
 <div id="projDlg" class="modal" hidden><div class="sheet wide" role="dialog" aria-label="Moje analýzy">
   <div class="row"><h3 style="margin:0;flex:1">Moje analýzy</h3><button id="pClose">Zavrieť</button></div>
+  <div id="cloud" class="cloud">
+    <div id="cOut">
+      <b>Telefón aj počítač</b><span class="ver">Prihlás sa účtom z trénerskej appky Performance For Sport – uložené analýzy sa potom samy zjednotia vo všetkých tvojich zariadeniach.</span>
+      <form id="cForm" class="row" autocomplete="on"><input id="cEmail" type="email" name="email" autocomplete="username" placeholder="e-mail" inputmode="email"><input id="cPass" type="password" name="password" autocomplete="current-password" placeholder="heslo"><button id="cGo" class="pri" type="submit">Prihlásiť</button></form>
+      <span id="cMsg" class="ver"></span>
+    </div>
+    <div id="cIn" class="row" hidden><span class="cdot"></span><div class="cwho"><b id="cWho"></b><span id="cStat" class="ver"></span></div><button id="cSync">Synchronizovať</button><button id="cLogout">Odhlásiť</button></div>
+  </div>
   <input id="pSearch" type="search" placeholder="Hľadať klienta, názov alebo poznámku" autocomplete="off">
   <ul id="pList" class="plist"></ul>
   <p id="pStore" class="ver"></p>
