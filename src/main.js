@@ -8,7 +8,7 @@ const S = { tin: 0, tout: 0, loupe: null, W: 0, H: 0, k: 1, cal: null, track: []
 const fmt = P.fmt;
 
 /* ---------- diagnostický záznam (ukladá sa do databázy artefaktu, číta ho Claude) ---------- */
-const VER = '0.3.1';
+const VER = '0.3.2';
 const SID = new Date().toISOString().slice(0, 19).replace(/[-:T]/g, '') + '-' + Math.random().toString(36).slice(2, 6);
 const LOG = []; let logDirty = false, dbDoc = null, flushing = false;
 function log(ev, data) {
@@ -910,7 +910,10 @@ const Cloud = (() => {
       if (b && b.size <= VMAX) {
         const path = `${uid}/${p.videoId}.${ext(b, p)}`;
         say('Nahrávam video: ' + p.name + ' (' + fmt(b.size / 1048576, 1) + ' MB)…');
-        const up = await sb.storage.from('wl-videos').upload(path, b, { upsert: true, contentType: ctype(b, p) });
+        // Safari pošle video z IndexedDB ako prázdny súbor → najprv ho celé načítať do pamäte
+        let buf = null; try { buf = await b.arrayBuffer(); } catch (e) { log('vidRead', { msg: String(e && e.message || e) }); }
+        const up = buf && buf.byteLength ? await sb.storage.from('wl-videos').upload(path, buf, { upsert: true, contentType: ctype(b, p) })
+          : { error: { message: 'video sa v tomto zariadení nedá prečítať – otvor analýzu a ulož ju znova' } };
         if (up.error) { vErr = msg(up.error) + ' [' + (up.error.statusCode || up.error.status || '') + ' ' + (up.error.message || '') + ']'; log('vidErr', { msg: vErr }); }
         else {
           const u2 = await sb.from('wl_analyses').update({ video_path: path }).eq('owner_id', uid).eq('id', p.id);
