@@ -8,7 +8,7 @@ const S = { tin: 0, tout: 0, loupe: null, W: 0, H: 0, k: 1, cal: null, track: []
 const fmt = P.fmt;
 
 /* ---------- diagnostický záznam (ukladá sa do databázy artefaktu, číta ho Claude) ---------- */
-const VER = '0.2.1';
+const VER = '0.2.2';
 const SID = new Date().toISOString().slice(0, 19).replace(/[-:T]/g, '') + '-' + Math.random().toString(36).slice(2, 6);
 const LOG = []; let logDirty = false, dbDoc = null, flushing = false;
 function log(ev, data) {
@@ -84,7 +84,7 @@ function loadFile(f, proj, opt) {
   if (S.busy) { S.stop = true; if (S.fin) S.fin(); }
   S.phase = proj || opt.clip || opt.skipTrim ? 'analyze' : 'trim'; S.clipWant = opt.clip ? opt.want : null; S.pendingTrim = opt.trim || null;
   if (!opt.clip && !opt.keepOrig) S.orig = null;
-  document.body.classList.toggle('trimming', S.phase === 'trim'); fit();
+  document.body.classList.toggle('trimming', S.phase === 'trim'); stepsUI(); fit();
   S.file = f; S.pending = proj || null; S.projId = null; S.proj = null; S.videoId = proj ? proj.videoId : newId('v'); S.videoStored = !!proj;
   $('fname').textContent = proj ? proj.name + (proj.client ? ' · ' + proj.client : '') : (f.name || '');
   saveUI();
@@ -92,7 +92,7 @@ function loadFile(f, proj, opt) {
   S.url = URL.createObjectURL(f);
   Object.assign(S, { cal: null, track: [], res: null, draw: [], tmp: [] });
   v.src = S.url; v.load();
-  $('pick').hidden = true; $('app').hidden = false;
+  $('pick').hidden = true; $('app').hidden = false; stepsUI();
   setMode('calib1'); metrics();
   $('hint').textContent = 'Načítavam video…'; $('diag').textContent = '';
 }
@@ -165,7 +165,7 @@ v.addEventListener('loadeddata', () => {
     })();
   }
 });
-$('newv').addEventListener('click', () => { v.pause(); $('file').value = ''; $('fname').textContent = ''; projCount(); $('app').hidden = true; $('pick').hidden = false; });
+$('newv').addEventListener('click', () => { v.pause(); $('file').value = ''; $('fname').textContent = ''; $('steps').hidden = true; projCount(); $('app').hidden = true; $('pick').hidden = false; });
 v.addEventListener('loadedmetadata', () => {
   S.W = v.videoWidth; S.H = v.videoHeight;
   S.k = Math.min(1, 640 / Math.max(S.W, S.H));
@@ -298,8 +298,12 @@ async function doCut() {
     enterAnalysis();
   } finally { btns.forEach(b => b.disabled = false); trimUI(); }
 }
+function stepsUI() {
+  const t = S.phase === 'trim'; $('steps').hidden = $('app').hidden;
+  $('st1').className = t ? 'on' : 'done'; $('st2').className = t ? '' : 'on';
+}
 function enterAnalysis() {
-  S.phase = 'analyze'; document.body.classList.remove('trimming'); fit();
+  S.phase = 'analyze'; document.body.classList.remove('trimming'); stepsUI(); fit();
   seekTo(S.tin + 0.001).then(() => autoDetect('cut'));
 }
 $('cutGo').addEventListener('click', doCut);

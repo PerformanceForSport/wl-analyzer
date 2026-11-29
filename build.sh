@@ -13,7 +13,7 @@ s=s.replace('<meta name="viewport" content="width=device-width,initial-scale=1">
  '<meta name="theme-color" content="#161616">')
 s=s.replace('main{max-width:1100px;margin:0 auto;padding:14px max(3vw,12px) 40px}',
  'main{max-width:1100px;margin:0 auto;padding:calc(14px + env(safe-area-inset-top)) max(3vw,12px,env(safe-area-inset-right)) calc(40px + env(safe-area-inset-bottom)) max(3vw,12px,env(safe-area-inset-left))}')
-s=s.replace('</body>','<script>if("serviceWorker" in navigator){navigator.serviceWorker.register("sw.js").catch(function(){})}</script>\n</body>')
+s=s.replace('</body>','<script>if("serviceWorker" in navigator){navigator.serviceWorker.register("sw.js",{updateViaCache:"none"}).then(function(r){r.update()}).catch(function(){})}</script>\n</body>')
 open('docs/index.html','w').write(s)
 # verzia offline pamäte = verzia aplikácie, aby telefón po aktualizácii načítal novú
 import re

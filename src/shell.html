@@ -67,6 +67,12 @@ button:focus-visible,select:focus-visible,input:focus-visible,.btn:focus-within{
 textarea{width:100%;height:140px;font:13px ui-monospace,monospace;background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:8px}
 .note{font-size:13px;color:var(--mute);margin-top:24px}
 [hidden]{display:none!important}
+.steps{list-style:none;display:flex;gap:8px;padding:0;margin:0 0 10px;font-weight:600;font-size:15px}
+.steps li{display:flex;align-items:center;gap:8px;padding:6px 14px 6px 6px;border-radius:999px;border:1px solid var(--line);color:var(--mute);background:var(--card)}
+.steps li b{display:grid;place-items:center;width:26px;height:26px;border-radius:50%;background:var(--line);color:var(--ink);font-size:14px}
+.steps li.on{color:var(--ink);border-color:var(--red)}
+.steps li.on b{background:var(--red);color:#fff}
+.steps li.done b{background:var(--ink);color:var(--bg)}
 /* krok strihu: len video a časová os; pri analýze sa ovládanie strihu skryje */
 body:not(.trimming) .tonly{display:none!important}
 body.trimming .side,body.trimming .mcol,body.trimming #p-set,body.trimming #p-act,body.trimming #p-tools,body.trimming #p-chart,body.trimming #p-res,body.trimming #p-data,body.trimming .note{display:none!important}
@@ -143,7 +149,8 @@ kbd{font:600 12px ui-monospace,monospace;border:1px solid var(--line);border-bot
 </head>
 <body>
 <main>
-<header><h1>Weightlifting <b>Analyzer</b></h1><span class="ver">v0.2.1 · dráha a rýchlosť činky · prototyp</span><span id="fname" class="fname"></span><button id="projBtn" class="hbtn">Moje analýzy</button></header>
+<header><h1>Weightlifting <b>Analyzer</b></h1><span class="ver">v0.2.2 · dráha a rýchlosť činky · prototyp</span><span id="fname" class="fname"></span><button id="projBtn" class="hbtn">Moje analýzy</button></header>
+<ol id="steps" class="steps" hidden><li id="st1"><b>1</b> Strih</li><li id="st2"><b>2</b> Analýza</li></ol>
 
 <section id="pick" class="pick">
   <label class="btn">Vybrať video<input id="file" type="file" accept="video/*"></label>
