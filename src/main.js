@@ -8,7 +8,7 @@ const S = { tin: 0, tout: 0, loupe: null, W: 0, H: 0, k: 1, cal: null, track: []
 const fmt = P.fmt;
 
 /* ---------- diagnostický záznam (ukladá sa do databázy artefaktu, číta ho Claude) ---------- */
-const VER = '0.1.8';
+const VER = '0.1.9';
 const SID = new Date().toISOString().slice(0, 19).replace(/[-:T]/g, '') + '-' + Math.random().toString(36).slice(2, 6);
 const LOG = []; let logDirty = false, dbDoc = null, flushing = false;
 function log(ev, data) {
@@ -74,7 +74,11 @@ function ui() {
 /* ---------- video ---------- */
 $('file').addEventListener('change', e => {
   const f = e.target.files && e.target.files[0]; if (!f) { log('file', { none: 1 }); return; }
+  loadFile(f);
+});
+function loadFile(f) {
   log('file', { type: f.type, mb: f.size / 1048576, name: f.name.slice(-30) });
+  $('fname').textContent = f.name;
   if (S.url) URL.revokeObjectURL(S.url);
   S.url = URL.createObjectURL(f);
   Object.assign(S, { cal: null, track: [], res: null, draw: [], tmp: [] });
@@ -82,6 +86,47 @@ $('file').addEventListener('change', e => {
   $('pick').hidden = true; $('app').hidden = false;
   setMode('calib1'); metrics();
   $('hint').textContent = 'Načítavam video…'; $('diag').textContent = '';
+}
+
+/* ---------- počítač: pretiahnutie videa a klávesové skratky ---------- */
+{
+  let depth = 0;
+  const isFile = e => e.dataTransfer && Array.from(e.dataTransfer.types || []).includes('Files');
+  window.addEventListener('dragenter', e => { if (!isFile(e)) return; e.preventDefault(); depth++; $('drop').hidden = false; });
+  window.addEventListener('dragover', e => { if (isFile(e)) e.preventDefault(); });
+  window.addEventListener('dragleave', e => { if (!isFile(e)) return; depth = Math.max(0, depth - 1); if (!depth) $('drop').hidden = true; });
+  window.addEventListener('drop', e => {
+    if (!isFile(e)) return; e.preventDefault(); depth = 0; $('drop').hidden = true;
+    const f = Array.from(e.dataTransfer.files).find(x => /^video\//.test(x.type) || /\.(mov|mp4|m4v|webm)$/i.test(x.name));
+    if (!f) { $('hint').textContent = 'To nie je video. Pretiahni súbor .mov alebo .mp4.'; return; }
+    if (S.busy) { S.stop = true; if (S.fin) S.fin(); }
+    loadFile(f);
+  });
+}
+document.addEventListener('keydown', e => {
+  const t = e.target, tag = t && t.tagName;
+  if (tag === 'INPUT' && t.type !== 'range' && t.type !== 'checkbox' || tag === 'SELECT' || tag === 'TEXTAREA') return;
+  if ($('app').hidden) return;
+  const k = e.key, mod = e.metaKey || e.ctrlKey;
+  const click = id => { const b = $(id); if (b && !b.disabled && !b.hidden) b.click(); };
+  if (mod && k.toLowerCase() === 'z') { click('undo'); e.preventDefault(); return; }
+  if (mod || e.altKey) return;
+  if (k === ' ') { if (tag === 'BUTTON') t.blur(); click('play'); e.preventDefault(); }
+  else if (k === 'ArrowLeft' || k === 'ArrowRight') {
+    if (S.busy) return;
+    const d = k === 'ArrowLeft' ? -1 : 1;
+    for (let i = 0; i < (e.shiftKey ? 10 : 1); i++) stepFrame(d);
+    e.preventDefault();
+  }
+  else if (k === 'i' || k === 'I') click('tin');
+  else if (k === 'o' || k === 'O') click('tout');
+  else if (k === 'n' || k === 'N') click('calib');
+  else if (k === 'a' || k === 'A') click('run');
+  else if (k === 'u' || k === 'U') click('angle');
+  else if (k === 'l' || k === 'L') click('line');
+  else if (k === 'Escape') { if (['angle', 'line', 'fix'].includes(S.mode)) setMode(S.track.length ? 'view' : (S.cal ? 'ready' : 'calib1')); }
+  else return;
+  log('key', { k });
 });
 v.addEventListener('error', () => { $('hint').textContent = 'Toto video sa v prehliadači nedá prehrať. Skús iné video alebo ho ulož ako „Najkompatibilnejšie“ (H.264).'; });
 v.addEventListener('loadeddata', () => {
@@ -104,7 +149,12 @@ v.addEventListener('loadedmetadata', () => {
 });
 function fit() {
   if (!S.W) return;
-  const pw = $('wrap').clientWidth, mh = Math.max(280, window.innerHeight * 0.66);
+  const desk = window.matchMedia('(min-width: 1000px)').matches, por = S.H > S.W * 1.05;
+  const mh = desk ? Math.max(320, window.innerHeight - (por ? 290 : 250)) : Math.max(280, window.innerHeight * 0.66);
+  // počítač: video na výšku = vlastný úzky stĺpec (graf a výsledky vedľa), na šírku = celá šírka (graf pod ním)
+  $('app').classList.toggle('land', desk && !por);
+  $('vcol').style.width = desk && por ? Math.max(440, Math.floor(mh * S.W / S.H)) + 'px' : '';
+  const pw = $('wrap').clientWidth;
   const w = Math.floor(Math.min(pw, mh * S.W / S.H)), h = Math.round(w * S.H / S.W);
   stage.style.width = w + 'px'; stage.style.height = h + 'px';
   ov.width = Math.round(w * dpr()); ov.height = Math.round(h * dpr());
@@ -637,7 +687,7 @@ function chart() {
   for (let t = 0; t <= t1 - t0 + 1e-6; t += step) c.fillText(fmt(t, 1) + ' s', X(t0 + t), cv.height - 10 * D);
   const m = R.m, marks = [['štart', m.iStart], ['Vmax', m.iVmax], ['Ymax', m.iYmax], ['zachytenie', m.iCatch]].filter(x => x[1] != null);
   c.setLineDash([3 * D, 4 * D]); c.strokeStyle = 'rgba(128,128,128,.6)';
-  marks.forEach(([nm, i], k) => { const x = X(T[i]); c.beginPath(); c.moveTo(x, Tp); c.lineTo(x, Tp + H); c.stroke(); c.fillStyle = mute; c.textAlign = 'left'; c.fillText(nm, x + 3 * D, Tp + 6 * D + (k % 2) * 13 * D); });
+  marks.forEach(([nm, i], k) => { const x = X(T[i]); c.beginPath(); c.moveTo(x, Tp); c.lineTo(x, Tp + H); c.stroke(); c.fillStyle = mute; const right = x + c.measureText(nm).width + 6 * D > L + W; c.textAlign = right ? 'right' : 'left'; c.fillText(nm, right ? x - 3 * D : x + 3 * D, Tp + 6 * D + (k % 2) * 13 * D); });
   c.setLineDash([]);
   const line = (arr, Y, colr) => { c.strokeStyle = colr; c.lineWidth = 2 * D; c.beginPath(); for (let i = 0; i < n; i++) i ? c.lineTo(X(T[i]), Y(arr[i])) : c.moveTo(X(T[i]), Y(arr[i])); c.stroke(); };
   line(R.y, YY, '#1f5fbf'); line(R.vy, VY, '#d7261e');

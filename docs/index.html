@@ -74,15 +74,62 @@ button:focus-visible,select:focus-visible,input:focus-visible,.btn:focus-within{
 textarea{width:100%;height:140px;font:13px ui-monospace,monospace;background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:8px}
 .note{font-size:13px;color:var(--mute);margin-top:24px}
 [hidden]{display:none!important}
+/* rozloženie: telefón = jeden stĺpec v poradí podľa order; počítač = video vľavo, panel vpravo */
+.app{display:flex;flex-direction:column}
+.vcol,.mcol,.side{display:contents}
+.form{display:grid;grid-template-columns:auto minmax(0,1fr) auto minmax(0,1fr);gap:8px 10px;align-items:center;margin:8px 0}
+.form label{font-size:14px;color:var(--mute);white-space:nowrap}
+.form input{width:100%}
+.chk{display:flex;align-items:center;gap:8px;font-size:14px;color:var(--mute);min-height:36px}
+.chk input{width:20px;height:20px}
+#p-set{order:1}#p-video{order:2}#p-act{order:3}#p-tools{order:4}#p-chart{order:5}#p-res{order:6}#p-data{order:7}.note{order:8}
+.panel h3{display:none}
+@media(max-width:420px){.form{grid-template-columns:auto minmax(0,1fr)}}
+.desk{display:none}
+.fname{color:var(--mute);font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:40ch}
+.drop{position:fixed;inset:0;z-index:50;display:grid;place-items:center;background:rgba(215,38,30,.12);border:4px dashed var(--red);font:700 34px 'Barlow Condensed',sans-serif;color:var(--red);pointer-events:none}
+kbd{font:600 12px ui-monospace,monospace;border:1px solid var(--line);border-bottom-width:2px;border-radius:5px;padding:1px 6px;background:var(--bg)}
+.keys{display:grid;grid-template-columns:auto 1fr;gap:5px 10px;font-size:13px;color:var(--mute);align-items:center}
+@media(min-width:1000px){
+  main{max-width:none;padding:12px 20px 24px}
+  header{margin-bottom:12px}
+  .app{display:grid;grid-template-columns:auto minmax(0,1fr) 360px;grid-template-areas:"v m s";gap:18px;align-items:start}
+  .app.land{grid-template-columns:minmax(0,1fr) 360px;grid-template-areas:"v s" "m s"}
+  .vcol{grid-area:v;display:flex;flex-direction:column;gap:6px;min-width:0}
+  .mcol{grid-area:m;display:flex;flex-direction:column;gap:12px;min-width:0}
+  .side{grid-area:s}
+  .side .form{grid-template-columns:auto minmax(0,1fr)}
+  #diag{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin:2px 0}
+  #hint{min-height:0;margin-top:6px}
+  .app:not(.land) .fig{height:340px}
+  .app:not(.land) .mets{grid-template-columns:repeat(auto-fill,minmax(150px,1fr))}
+  .side{display:flex;flex-direction:column;gap:12px;position:sticky;top:12px;max-height:calc(100vh - 24px);overflow:auto;padding-right:4px}
+  .panel{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px 14px}
+  .panel h3{display:block;font:600 19px/1.1 'Barlow Condensed',sans-serif;margin:0 0 6px}
+  .panel .row{margin:6px 0}
+  #p-video,#p-chart{background:transparent}
+  #p-chart h2{display:none}
+  #p-res h2,#p-data h2{display:none}
+  .fig{height:280px}
+  .mets{grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:6px}
+  .m{padding:8px 10px}.m .v{font-size:27px}
+  .desk{display:block}
+  .pick{max-width:760px;margin:6vh auto 0;justify-items:center;text-align:center;border-style:dashed;border-width:2px}
+  .pick ol{text-align:left}
+  .note{margin-top:4px}
+  #stage{border-radius:10px}
+  select,button{min-height:40px}
+}
 @media(max-width:600px){h1{font-size:26px}.tr{grid-template-columns:auto auto auto minmax(0,1fr)}.tr #tm{grid-column:1/-1}.m .v{font-size:28px}}
 </style>
 </head>
 <body>
 <main>
-<header><h1>Weightlifting <b>Analyzer</b></h1><span class="ver">v0.1.8 · dráha a rýchlosť činky · prototyp</span></header>
+<header><h1>Weightlifting <b>Analyzer</b></h1><span class="ver">v0.1.9 · dráha a rýchlosť činky · prototyp</span><span id="fname" class="fname"></span></header>
 
 <section id="pick" class="pick">
   <label class="btn">Vybrať video<input id="file" type="file" accept="video/*"></label>
+  <p class="desk ver">alebo video pretiahni myšou kamkoľvek do tohto okna</p>
   <ol>
     <li>Nahraj zboku, telefón na statíve, kolmo na pohyb, vo výške bokov, aspoň 3–4 m od vzpierača.</li>
     <li>V zábere celý vzpierač a celý bližší kotúč po celý čas. Čím viac fps, tým presnejšie.</li>
@@ -90,84 +137,118 @@ textarea{width:100%;height:140px;font:13px ui-monospace,monospace;background:var
   </ol>
 </section>
 
-<section id="app" hidden>
-  <div class="row">
-    <select id="kind" aria-label="Cvik">
-      <option value="trh">Trh (všetky verzie)</option>
-      <option value="prem">Prem (všetky verzie)</option>
-      <option value="vytah">Výťah</option>
-      <option value="nadhod">Nadhod / tlaky</option>
-      <option value="drep">Drep</option>
-      <option value="pozdvih">Pozdvih / mŕtvy ťah</option>
-    </select>
-    <select id="facing" aria-label="Smer vzpierača">
-      <option value="0" selected>Smer: automaticky</option>
-      <option value="1">Vzpierač pozerá doprava</option>
-      <option value="-1">Vzpierač pozerá doľava</option>
-    </select>
-    <label><input id="floor" type="checkbox" checked> Štart zo zeme</label>
-    <label>Kotúč <input id="plate" type="number" value="450" min="100" max="600" inputmode="numeric"> mm</label>
+<section id="app" class="app" hidden>
+ <div class="vcol" id="vcol">
+  <div id="p-video">
+    <div id="wrap"><div id="stage"><video id="v" playsinline muted preload="auto"></video><canvas id="ov"></canvas></div></div>
+    <p id="hint" aria-live="polite"></p>
+    <div class="prog" id="prog" hidden><i></i></div>
+    <p id="diag" class="ver"></p>
+    <div class="tr">
+      <button id="prev" aria-label="Predošlá snímka" title="Predošlá snímka (←)">◀︎</button>
+      <button id="play" aria-label="Prehrať" title="Prehrať / zastaviť (medzerník)">▶︎</button>
+      <button id="next" aria-label="Ďalšia snímka" title="Ďalšia snímka (→)">▶︎|</button>
+      <input id="seek" type="range" min="0" max="1" step="0.001" value="0" aria-label="Pozícia vo videu">
+      <span id="tm">0,000 s</span>
+    </div>
+    <div class="tbar" id="tbar" aria-label="Celé video a vybraný úsek"><i id="tsel"></i><b id="tpos"></b></div>
+    <div class="row">
+      <span class="lbl">Úsek</span>
+      <button id="tin" title="Začiatok úseku (I)">[ Začiatok tu</button>
+      <button id="tout" title="Koniec úseku (O)">Koniec tu ]</button>
+      <button id="tclr">Celé video</button>
+      <span id="tlbl" class="ver"></span>
+    </div>
   </div>
-  <div class="row">
-    <label>Činka <input id="barkg" type="number" min="1" max="500" step="0.5" inputmode="decimal" placeholder="kg"> kg</label>
-    <label>Vzpierač <input id="bodykg" type="number" min="20" max="250" step="0.1" inputmode="decimal" placeholder="nepovinné"> kg</label>
-    <label>Výška <input id="hcm" type="number" min="100" max="230" inputmode="numeric" placeholder="nepovinné"> cm</label>
+ </div>
+ <div class="mcol">
+  <div id="p-chart">
+    <h2>Graf</h2>
+    <div class="legend"><span><i></i>dráha: pomaly → rýchlo</span><span style="color:var(--red)">━ vertikálna rýchlosť (m/s)</span><span style="color:var(--blue)">━ výška činky (m)</span></div>
+    <div class="fig"><canvas id="ch" aria-label="Graf rýchlosti a výšky činky"></canvas></div>
   </div>
-
-  <div id="wrap"><div id="stage"><video id="v" playsinline muted preload="auto"></video><canvas id="ov"></canvas></div></div>
-  <p id="hint" aria-live="polite"></p>
-  <div class="prog" id="prog" hidden><i></i></div>
-  <p id="diag" class="ver"></p>
-
-  <div class="tr">
-    <button id="prev" aria-label="Predošlá snímka">◀︎</button>
-    <button id="play" aria-label="Prehrať">▶︎</button>
-    <button id="next" aria-label="Ďalšia snímka">▶︎|</button>
-    <input id="seek" type="range" min="0" max="1" step="0.001" value="0" aria-label="Pozícia vo videu">
-    <span id="tm">0,000 s</span>
+  <div id="p-res" class="panel">
+    <h3>Výsledky</h3>
+    <h2>Metriky</h2>
+    <ul class="warn" id="warn"></ul>
+    <div class="mets" id="mets"></div>
   </div>
-  <div class="tbar" id="tbar" aria-label="Celé video a vybraný úsek"><i id="tsel"></i><b id="tpos"></b></div>
-  <div class="row">
-    <span class="lbl">Úsek</span>
-    <button id="tin">[ Začiatok tu</button>
-    <button id="tout">Koniec tu ]</button>
-    <button id="tclr">Celé video</button>
-    <span id="tlbl" class="ver"></span>
+  <div id="p-data" class="panel">
+    <h3>Dáta</h3>
+    <h2>Dáta</h2>
+    <div class="row"><button id="copy">Kopírovať dáta (CSV)</button><span id="copied" class="ver"></span></div>
+    <textarea id="csv" hidden readonly></textarea>
   </div>
-
-  <div class="row">
-    <button id="calib">1. Nájsť kotúč</button>
-    <button id="nextc" hidden>Iný kotúč</button>
-    <button id="manual" data-m="calib1">Označiť ručne</button>
-    <button id="run" class="pri" disabled>2. Analyzovať</button>
-    <select id="arate" aria-label="Rýchlosť analýzy"><option value="0.25">analýza 0,25×</option><option value="0.5">analýza 0,5×</option><option value="1">analýza 1×</option></select>
-    <button id="stop" hidden>Zastaviť</button>
-    <select id="prate" aria-label="Rýchlosť prehrávania"><option value="1">prehrávanie 1×</option><option value="0.5">0,5×</option><option value="0.25" selected>0,25×</option><option value="0.1">0,1×</option></select>
-  </div>
-  <div class="row">
-    <button data-m="angle" id="angle">Uhol</button>
-    <button data-m="line" id="line">Čiara</button>
-    <button id="undo">Späť</button>
-    <button id="clr">Vymazať kresby</button>
-    <button data-m="fix" id="fix" disabled>Opraviť bod</button>
-    <button id="rerun" hidden>Sledovať odtiaľto</button>
-    <button id="newv">Iné video</button>
-  </div>
-
-  <h2>Graf</h2>
-  <div class="legend"><span><i></i>dráha: pomaly → rýchlo</span><span style="color:var(--red)">━ vertikálna rýchlosť (m/s)</span><span style="color:var(--blue)">━ výška činky (m)</span></div>
-  <div class="fig"><canvas id="ch" aria-label="Graf rýchlosti a výšky činky"></canvas></div>
-
-  <h2>Metriky</h2>
-  <div class="mets" id="mets"></div>
-  <ul class="warn" id="warn"></ul>
-
-  <h2>Dáta</h2>
-  <div class="row"><button id="copy">Kopírovať dáta (CSV)</button><span id="copied" class="ver"></span></div>
-  <textarea id="csv" hidden readonly></textarea>
-
   <p class="note">Prototyp v0.1. Hodnoty sú orientačné. Presnosť závisí od záberu: kolmo zboku, ostrý kotúč, čo najviac fps. Referencie elity platia pre trh (Cunanan 2020, Nagao 2019). Dĺžky čiar sú v rovine kotúča, telo je od kamery ďalej, preto sú dĺžky na tele mierne podhodnotené.</p>
+ </div>
+
+ <aside class="side">
+  <div id="p-set" class="panel">
+    <h3>Nastavenie</h3>
+    <div class="row">
+      <select id="kind" aria-label="Cvik">
+        <option value="trh">Trh (všetky verzie)</option>
+        <option value="prem">Prem (všetky verzie)</option>
+        <option value="vytah">Výťah</option>
+        <option value="nadhod">Nadhod / tlaky</option>
+        <option value="drep">Drep</option>
+        <option value="pozdvih">Pozdvih / mŕtvy ťah</option>
+      </select>
+      <select id="facing" aria-label="Smer vzpierača">
+        <option value="0" selected>Smer: automaticky</option>
+        <option value="1">Vzpierač pozerá doprava</option>
+        <option value="-1">Vzpierač pozerá doľava</option>
+      </select>
+    </div>
+    <div class="form">
+      <label for="barkg">Činka kg</label><input id="barkg" type="number" min="1" max="500" step="0.5" inputmode="decimal" placeholder="napr. 60">
+      <label for="plate">Kotúč mm</label><input id="plate" type="number" value="450" min="100" max="600" inputmode="numeric">
+      <label for="bodykg">Vzpierač kg</label><input id="bodykg" type="number" min="20" max="250" step="0.1" inputmode="decimal" placeholder="nepovinné">
+      <label for="hcm">Výška cm</label><input id="hcm" type="number" min="100" max="230" inputmode="numeric" placeholder="nepovinné">
+    </div>
+    <label class="chk"><input id="floor" type="checkbox" checked> Štart zo zeme (výška činky nad zemou)</label>
+  </div>
+  <div id="p-act" class="panel">
+    <h3>Postup</h3>
+    <div class="row">
+      <button id="calib" title="Nájsť kotúč na tejto snímke (N)">1. Nájsť kotúč</button>
+      <button id="nextc" hidden>Iný kotúč</button>
+      <button id="manual" data-m="calib1">Označiť ručne</button>
+    </div>
+    <div class="row">
+      <button id="run" class="pri" disabled title="Analyzovať (A)">2. Analyzovať</button>
+      <button id="stop" hidden>Zastaviť</button>
+      <select id="arate" aria-label="Rýchlosť analýzy"><option value="0.25">analýza 0,25×</option><option value="0.5">analýza 0,5×</option><option value="1">analýza 1×</option></select>
+      <select id="prate" aria-label="Rýchlosť prehrávania"><option value="1">prehrávanie 1×</option><option value="0.5">prehrávanie 0,5×</option><option value="0.25" selected>prehrávanie 0,25×</option><option value="0.1">prehrávanie 0,1×</option></select>
+    </div>
+  </div>
+  <div id="p-tools" class="panel">
+    <h3>Nástroje</h3>
+    <div class="row">
+      <button data-m="angle" id="angle" title="Uhol (U)">Uhol</button>
+      <button data-m="line" id="line" title="Čiara (L)">Čiara</button>
+      <button id="undo" title="Späť (Ctrl/Cmd+Z)">Späť</button>
+      <button id="clr">Vymazať kresby</button>
+      <button data-m="fix" id="fix" disabled>Opraviť bod</button>
+      <button id="rerun" hidden>Sledovať odtiaľto</button>
+      <button id="newv">Iné video</button>
+    </div>
+    <details class="desk"><summary class="ver">Klávesové skratky</summary>
+      <div class="keys">
+        <span><kbd>medzerník</kbd></span><span>prehrať / zastaviť</span>
+        <span><kbd>←</kbd> <kbd>→</kbd></span><span>snímka späť / dopredu (so Shift o 10)</span>
+        <span><kbd>I</kbd> <kbd>O</kbd></span><span>začiatok / koniec úseku</span>
+        <span><kbd>N</kbd></span><span>nájsť kotúč na tejto snímke</span>
+        <span><kbd>A</kbd></span><span>analyzovať</span>
+        <span><kbd>U</kbd> <kbd>L</kbd></span><span>uhol / čiara</span>
+        <span><kbd>Esc</kbd></span><span>zrušiť nástroj</span>
+        <span><kbd>Cmd/Ctrl+Z</kbd></span><span>späť</span>
+      </div>
+    </details>
+  </div>
+ </aside>
 </section>
+<div id="drop" class="drop" hidden>Pusti video sem</div>
 </main>
 <script>
 // Weightlifting Analyzer – výpočtové jadro (čisté funkcie, bez DOM)
@@ -357,7 +438,7 @@ const S = { tin: 0, tout: 0, loupe: null, W: 0, H: 0, k: 1, cal: null, track: []
 const fmt = P.fmt;
 
 /* ---------- diagnostický záznam (ukladá sa do databázy artefaktu, číta ho Claude) ---------- */
-const VER = '0.1.8';
+const VER = '0.1.9';
 const SID = new Date().toISOString().slice(0, 19).replace(/[-:T]/g, '') + '-' + Math.random().toString(36).slice(2, 6);
 const LOG = []; let logDirty = false, dbDoc = null, flushing = false;
 function log(ev, data) {
@@ -423,7 +504,11 @@ function ui() {
 /* ---------- video ---------- */
 $('file').addEventListener('change', e => {
   const f = e.target.files && e.target.files[0]; if (!f) { log('file', { none: 1 }); return; }
+  loadFile(f);
+});
+function loadFile(f) {
   log('file', { type: f.type, mb: f.size / 1048576, name: f.name.slice(-30) });
+  $('fname').textContent = f.name;
   if (S.url) URL.revokeObjectURL(S.url);
   S.url = URL.createObjectURL(f);
   Object.assign(S, { cal: null, track: [], res: null, draw: [], tmp: [] });
@@ -431,6 +516,47 @@ $('file').addEventListener('change', e => {
   $('pick').hidden = true; $('app').hidden = false;
   setMode('calib1'); metrics();
   $('hint').textContent = 'Načítavam video…'; $('diag').textContent = '';
+}
+
+/* ---------- počítač: pretiahnutie videa a klávesové skratky ---------- */
+{
+  let depth = 0;
+  const isFile = e => e.dataTransfer && Array.from(e.dataTransfer.types || []).includes('Files');
+  window.addEventListener('dragenter', e => { if (!isFile(e)) return; e.preventDefault(); depth++; $('drop').hidden = false; });
+  window.addEventListener('dragover', e => { if (isFile(e)) e.preventDefault(); });
+  window.addEventListener('dragleave', e => { if (!isFile(e)) return; depth = Math.max(0, depth - 1); if (!depth) $('drop').hidden = true; });
+  window.addEventListener('drop', e => {
+    if (!isFile(e)) return; e.preventDefault(); depth = 0; $('drop').hidden = true;
+    const f = Array.from(e.dataTransfer.files).find(x => /^video\//.test(x.type) || /\.(mov|mp4|m4v|webm)$/i.test(x.name));
+    if (!f) { $('hint').textContent = 'To nie je video. Pretiahni súbor .mov alebo .mp4.'; return; }
+    if (S.busy) { S.stop = true; if (S.fin) S.fin(); }
+    loadFile(f);
+  });
+}
+document.addEventListener('keydown', e => {
+  const t = e.target, tag = t && t.tagName;
+  if (tag === 'INPUT' && t.type !== 'range' && t.type !== 'checkbox' || tag === 'SELECT' || tag === 'TEXTAREA') return;
+  if ($('app').hidden) return;
+  const k = e.key, mod = e.metaKey || e.ctrlKey;
+  const click = id => { const b = $(id); if (b && !b.disabled && !b.hidden) b.click(); };
+  if (mod && k.toLowerCase() === 'z') { click('undo'); e.preventDefault(); return; }
+  if (mod || e.altKey) return;
+  if (k === ' ') { if (tag === 'BUTTON') t.blur(); click('play'); e.preventDefault(); }
+  else if (k === 'ArrowLeft' || k === 'ArrowRight') {
+    if (S.busy) return;
+    const d = k === 'ArrowLeft' ? -1 : 1;
+    for (let i = 0; i < (e.shiftKey ? 10 : 1); i++) stepFrame(d);
+    e.preventDefault();
+  }
+  else if (k === 'i' || k === 'I') click('tin');
+  else if (k === 'o' || k === 'O') click('tout');
+  else if (k === 'n' || k === 'N') click('calib');
+  else if (k === 'a' || k === 'A') click('run');
+  else if (k === 'u' || k === 'U') click('angle');
+  else if (k === 'l' || k === 'L') click('line');
+  else if (k === 'Escape') { if (['angle', 'line', 'fix'].includes(S.mode)) setMode(S.track.length ? 'view' : (S.cal ? 'ready' : 'calib1')); }
+  else return;
+  log('key', { k });
 });
 v.addEventListener('error', () => { $('hint').textContent = 'Toto video sa v prehliadači nedá prehrať. Skús iné video alebo ho ulož ako „Najkompatibilnejšie“ (H.264).'; });
 v.addEventListener('loadeddata', () => {
@@ -453,7 +579,12 @@ v.addEventListener('loadedmetadata', () => {
 });
 function fit() {
   if (!S.W) return;
-  const pw = $('wrap').clientWidth, mh = Math.max(280, window.innerHeight * 0.66);
+  const desk = window.matchMedia('(min-width: 1000px)').matches, por = S.H > S.W * 1.05;
+  const mh = desk ? Math.max(320, window.innerHeight - (por ? 290 : 250)) : Math.max(280, window.innerHeight * 0.66);
+  // počítač: video na výšku = vlastný úzky stĺpec (graf a výsledky vedľa), na šírku = celá šírka (graf pod ním)
+  $('app').classList.toggle('land', desk && !por);
+  $('vcol').style.width = desk && por ? Math.max(440, Math.floor(mh * S.W / S.H)) + 'px' : '';
+  const pw = $('wrap').clientWidth;
   const w = Math.floor(Math.min(pw, mh * S.W / S.H)), h = Math.round(w * S.H / S.W);
   stage.style.width = w + 'px'; stage.style.height = h + 'px';
   ov.width = Math.round(w * dpr()); ov.height = Math.round(h * dpr());
@@ -986,7 +1117,7 @@ function chart() {
   for (let t = 0; t <= t1 - t0 + 1e-6; t += step) c.fillText(fmt(t, 1) + ' s', X(t0 + t), cv.height - 10 * D);
   const m = R.m, marks = [['štart', m.iStart], ['Vmax', m.iVmax], ['Ymax', m.iYmax], ['zachytenie', m.iCatch]].filter(x => x[1] != null);
   c.setLineDash([3 * D, 4 * D]); c.strokeStyle = 'rgba(128,128,128,.6)';
-  marks.forEach(([nm, i], k) => { const x = X(T[i]); c.beginPath(); c.moveTo(x, Tp); c.lineTo(x, Tp + H); c.stroke(); c.fillStyle = mute; c.textAlign = 'left'; c.fillText(nm, x + 3 * D, Tp + 6 * D + (k % 2) * 13 * D); });
+  marks.forEach(([nm, i], k) => { const x = X(T[i]); c.beginPath(); c.moveTo(x, Tp); c.lineTo(x, Tp + H); c.stroke(); c.fillStyle = mute; const right = x + c.measureText(nm).width + 6 * D > L + W; c.textAlign = right ? 'right' : 'left'; c.fillText(nm, right ? x - 3 * D : x + 3 * D, Tp + 6 * D + (k % 2) * 13 * D); });
   c.setLineDash([]);
   const line = (arr, Y, colr) => { c.strokeStyle = colr; c.lineWidth = 2 * D; c.beginPath(); for (let i = 0; i < n; i++) i ? c.lineTo(X(T[i]), Y(arr[i])) : c.moveTo(X(T[i]), Y(arr[i])); c.stroke(); };
   line(R.y, YY, '#1f5fbf'); line(R.vy, VY, '#d7261e');
