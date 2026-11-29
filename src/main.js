@@ -1,0 +1,650 @@
+{
+const $ = id => document.getElementById(id);
+const v = $('v'), ov = $('ov'), oc = ov.getContext('2d'), stage = $('stage');
+const pc = document.createElement('canvas'), pctx = pc.getContext('2d', { willReadFrequently: true });
+const KIND = { trh: 'A', prem: 'A', vytah: 'B', nadhod: 'C', drep: 'D', pozdvih: 'E' };
+const RVFC = 'requestVideoFrameCallback' in HTMLVideoElement.prototype;
+const S = { tin: 0, tout: 0, loupe: null, W: 0, H: 0, k: 1, cal: null, track: [], res: null, draw: [], mode: 'idle', tmp: [], busy: false, stop: false, drag: null, url: null };
+const fmt = P.fmt;
+
+/* ---------- diagnostický záznam (ukladá sa do databázy artefaktu, číta ho Claude) ---------- */
+const VER = '0.1.8';
+const SID = new Date().toISOString().slice(0, 19).replace(/[-:T]/g, '') + '-' + Math.random().toString(36).slice(2, 6);
+const LOG = []; let logDirty = false, dbDoc = null, flushing = false;
+function log(ev, data) {
+  const e = { t: Math.round(performance.now()) / 1000, ev };
+  if (data) for (const k in data) { const x = data[k]; e[k] = typeof x === 'number' ? Math.round(x * 1000) / 1000 : x; }
+  LOG.push(e); if (LOG.length > 400) LOG.splice(0, LOG.length - 400); logDirty = true;
+}
+(async () => {
+  try {
+    if (!window.claude || !window.claude.use) return;
+    const db = await window.claude.use('db'); if (!db) return;
+    dbDoc = db.doc('debug/' + SID); log('db', { ok: 1 });
+  } catch (e) { log('dberr', { msg: String(e && e.message || e) }); }
+})();
+async function flush() {
+  if (!dbDoc || !logDirty || flushing) return;
+  flushing = true; logDirty = false;
+  try { await dbDoc.set({ sid: SID, ver: VER, ua: navigator.userAgent, updated: Date.now(), n: LOG.length, events: LOG.slice(-400) }); }
+  catch (e) { logDirty = true; }
+  flushing = false;
+}
+setInterval(flush, 2000);
+window.addEventListener('error', e => log('jserr', { msg: String(e.message), line: e.lineno, col: e.colno }));
+window.addEventListener('unhandledrejection', e => log('promise', { msg: String(e.reason && e.reason.message || e.reason) }));
+document.addEventListener('visibilitychange', () => { log('visible', { v: document.visibilityState }); flush(); });
+document.addEventListener('click', e => { const b = e.target.closest('button,label,select,input'); if (b) log('click', { id: b.id || (b.textContent || '').trim().slice(0, 24) }); }, true);
+document.addEventListener('change', e => { const b = e.target; if (b && b.id && b.id !== 'file') log('set', { id: b.id, val: String(b.type === 'checkbox' ? b.checked : b.value).slice(0, 20) }); }, true);
+log('start', { ver: VER, w: innerWidth, h: innerHeight, dpr: devicePixelRatio || 1 });
+const dpr = () => window.devicePixelRatio || 1;
+{ let hb = performance.now(); setInterval(() => { const n = performance.now(), d = n - hb - 500; hb = n; if (d > 800) log('stall', { ms: d, mode: S.mode, busy: S.busy, vt: v.currentTime }); }, 500); }
+['loadedmetadata', 'loadeddata', 'canplay', 'error', 'stalled', 'waiting', 'ended', 'play', 'pause', 'ratechange', 'emptied', 'abort', 'suspend'].forEach(ev => v.addEventListener(ev, () => log('v:' + ev, { vt: v.currentTime, rs: v.readyState, ns: v.networkState, rate: v.playbackRate, err: v.error ? v.error.code + ' ' + (v.error.message || '') : undefined })));
+
+const HINT = {
+  idle: '',
+  calib1: 'Ručné označenie: posuň video na snímku pred odlepom a ťukni do stredu bližšieho kotúča.',
+  calib2: 'Teraz ťukni na vonkajší okraj toho istého kotúča.',
+  ready: 'Body kalibrácie môžeš doladiť ťahaním. Potom stlač 2. Analyzovať.',
+  run: 'Analyzujem… video beží spomalene, nechaj ho dobehnúť alebo stlač Zastaviť po zachytení.',
+  view: 'Hotovo. Krokuj po snímkach, ťukni do grafu alebo na upozornenie, kresli uhly.',
+  angle: 'Uhol: ťukni 3 body – koniec, vrchol, koniec (napr. bedro – koleno – členok). Body sa dajú potom ťahať.',
+  line: 'Čiara: ťukni 2 body. Ukáže dĺžku v cm a sklon od zvislice.',
+  fix: 'Oprava: nájdi snímku, kde bod uletel, potiahni ho na stred kotúča a stlač Sledovať odtiaľto.'
+};
+
+function setMode(m) {
+  if (S.mode !== m) log('mode', { m });
+  S.mode = m; S.tmp = [];
+  $('hint').textContent = HINT[m] || '';
+  document.querySelectorAll('[data-m]').forEach(b => b.classList.toggle('on', b.dataset.m === m || (b.dataset.m === 'calib1' && m === 'calib2')));
+  ov.style.touchAction = ['calib1', 'calib2', 'ready', 'angle', 'line', 'fix'].includes(m) ? 'none' : 'pan-y';
+  ui(); draw();
+}
+function ui() {
+  $('run').disabled = !S.cal || !(calR() >= minR()) || S.busy;
+  $('stop').hidden = !S.busy;
+  $('fix').disabled = !S.track.length || S.busy;
+  $('rerun').hidden = S.mode !== 'fix' || S.busy;
+  $('calib').disabled = S.busy; $('nextc').hidden = !(S.cands && S.cands.length > 1) || S.busy || S.mode !== 'ready'; $('manual').disabled = S.busy;
+  $('prog').hidden = !S.busy;
+  if (S.W) trimUI();
+}
+
+/* ---------- video ---------- */
+$('file').addEventListener('change', e => {
+  const f = e.target.files && e.target.files[0]; if (!f) { log('file', { none: 1 }); return; }
+  log('file', { type: f.type, mb: f.size / 1048576, name: f.name.slice(-30) });
+  if (S.url) URL.revokeObjectURL(S.url);
+  S.url = URL.createObjectURL(f);
+  Object.assign(S, { cal: null, track: [], res: null, draw: [], tmp: [] });
+  v.src = S.url; v.load();
+  $('pick').hidden = true; $('app').hidden = false;
+  setMode('calib1'); metrics();
+  $('hint').textContent = 'Načítavam video…'; $('diag').textContent = '';
+});
+v.addEventListener('error', () => { $('hint').textContent = 'Toto video sa v prehliadači nedá prehrať. Skús iné video alebo ho ulož ako „Najkompatibilnejšie“ (H.264).'; });
+v.addEventListener('loadeddata', () => {
+  if (S.mode === 'calib1') $('hint').textContent = HINT.calib1;
+  let px = 'OK';
+  try { pctx.drawImage(v, 0, 0, pc.width, pc.height); pctx.getImageData(0, 0, 1, 1); } catch (e) { px = 'ZABLOKOVANÉ (' + e.name + ')'; S.pxBlocked = true; }
+  $('diag').textContent = `${S.W}×${S.H} · ${fmt(v.duration, 1)} s · snímky: ${RVFC ? 'rVFC' : 'krokovanie'} · čítanie pixelov: ${px} · záznam ${SID}`;
+  log('diag', { W: S.W, H: S.H, dur: v.duration, rvfc: RVFC ? 1 : 0, px });
+  if (S.pxBlocked) $('hint').textContent = 'Prehliadač nedovolí čítať obraz videa, analýza nepôjde. Pošli mi riadok nižšie.';
+  else seekTo(S.tin + 0.001).then(() => autoDetect('load'));
+});
+$('newv').addEventListener('click', () => { v.pause(); $('file').value = ''; $('app').hidden = true; $('pick').hidden = false; });
+v.addEventListener('loadedmetadata', () => {
+  S.W = v.videoWidth; S.H = v.videoHeight;
+  S.k = Math.min(1, 640 / Math.max(S.W, S.H));
+  pc.width = Math.round(S.W * S.k); pc.height = Math.round(S.H * S.k);
+  S.tin = 0; S.tout = v.duration || 1; trimUI();
+  fit();
+  try { v.currentTime = 0.001; } catch (_) {}
+});
+function fit() {
+  if (!S.W) return;
+  const pw = $('wrap').clientWidth, mh = Math.max(280, window.innerHeight * 0.66);
+  const w = Math.floor(Math.min(pw, mh * S.W / S.H)), h = Math.round(w * S.H / S.W);
+  stage.style.width = w + 'px'; stage.style.height = h + 'px';
+  ov.width = Math.round(w * dpr()); ov.height = Math.round(h * dpr());
+  draw(); chart();
+}
+const ro = new ResizeObserver(() => fit()); ro.observe($('wrap'));
+
+/* ---------- strih (úsek na analýzu) ---------- */
+const clampT = t => Math.max(S.tin, Math.min(S.tout - 0.001, t));
+function trimUI() {
+  const d = v.duration || 1, sk = $('seek');
+  sk.min = S.tin; sk.max = S.tout;
+  const full = S.tin <= 0.001 && S.tout >= d - 0.001;
+  $('tlbl').textContent = full ? `celé video · ${fmt(d, 2)} s` : `${fmt(S.tin, 2)} – ${fmt(S.tout, 2)} s · dĺžka ${fmt(S.tout - S.tin, 2)} s`;
+  $('tsel').style.left = (100 * S.tin / d) + '%'; $('tsel').style.width = (100 * (S.tout - S.tin) / d) + '%';
+  $('tclr').disabled = full || S.busy; $('tin').disabled = $('tout').disabled = S.busy;
+}
+function trimChanged() {
+  if (S.cal && (S.cal.t < S.tin - 1e-3 || S.cal.t > S.tout)) { S.cal = null; S.track = []; S.res = null; metrics(); chart(); setMode('calib1'); }
+  else if (S.track.length) { S.track = S.track.filter(p => p.t >= S.tin - 1e-3 && p.t <= S.tout + 1e-3); compute(); }
+  trimUI(); draw();
+}
+$('tin').addEventListener('click', () => { v.pause(); const t = v.currentTime; if (t >= S.tout - 0.05) S.tout = v.duration; S.tin = Math.max(0, t); trimChanged(); if (!S.track.length) autoDetect('tin'); });
+$('tout').addEventListener('click', () => { v.pause(); const t = v.currentTime; if (t <= S.tin + 0.05) S.tin = 0; S.tout = Math.min(v.duration, t + 0.001); trimChanged(); });
+$('tclr').addEventListener('click', () => { S.tin = 0; S.tout = v.duration; trimChanged(); });
+$('tbar').addEventListener('pointerdown', e => { const r = $('tbar').getBoundingClientRect(); v.pause(); v.currentTime = Math.max(0, Math.min(v.duration - 0.001, (e.clientX - r.left) / r.width * v.duration)); });
+
+function seekTo(t) {
+  return new Promise(res => {
+    let done = false;
+    const end = () => { if (done) return; done = true; v.removeEventListener('seeked', end); res(); };
+    v.addEventListener('seeked', end);
+    setTimeout(end, 1500);
+    v.currentTime = Math.max(0, Math.min((v.duration || 0) - 0.001, t));
+  });
+}
+const times = () => S.track.map(p => p.t);
+function stepFrame(dir) {
+  v.pause();
+  const t = v.currentTime, ts = times();
+  let nt = null;
+  if (ts.length) {
+    if (dir > 0) nt = ts.find(x => x > t + 1e-4);
+    else for (let i = ts.length - 1; i >= 0; i--) if (ts[i] < t - 1e-4) { nt = ts[i]; break; }
+  }
+  if (nt == null) nt = t + dir / 30;
+  v.currentTime = clampT(nt + 0.0005);
+}
+$('prev').addEventListener('click', () => stepFrame(-1));
+$('next').addEventListener('click', () => stepFrame(1));
+$('play').addEventListener('click', () => {
+  if (S.busy) return;
+  if (v.paused) { if (v.currentTime < S.tin || v.currentTime >= S.tout - 0.01) v.currentTime = S.tin + 0.0005; v.playbackRate = +$('prate').value; v.play().catch(() => {}); loop(); }
+  else v.pause();
+});
+v.addEventListener('play', () => { $('play').textContent = '❚❚'; });
+v.addEventListener('pause', () => { $('play').textContent = '▶︎'; });
+function loop() {
+  if (v.paused || S.busy) return;
+  if (v.currentTime >= S.tout) { v.pause(); v.currentTime = S.tout - 0.001; return; }
+  refresh();
+  if (RVFC) v.requestVideoFrameCallback(loop); else requestAnimationFrame(loop);
+}
+$('seek').addEventListener('input', e => { v.pause(); v.currentTime = clampT(+e.target.value); });
+v.addEventListener('seeked', refresh);
+v.addEventListener('timeupdate', () => { if (v.paused) refresh(); });
+function refresh() {
+  const t0 = S.res ? S.res.T[0] : 0;
+  $('tm').textContent = fmt(v.currentTime - t0, 3) + ' s';
+  if (!S.busy) $('seek').value = v.currentTime;
+  $('tpos').style.left = (100 * v.currentTime / (v.duration || 1)) + '%';
+  draw(); chart();
+}
+
+/* ---------- body na plátne ---------- */
+function evPt(e) {
+  const r = ov.getBoundingClientRect();
+  return { x: (e.clientX - r.left) / r.width * S.W, y: (e.clientY - r.top) / r.height * S.H };
+}
+function nearestIdx(t) {
+  const tr = S.track; if (!tr.length) return -1;
+  let lo = 0, hi = tr.length - 1;
+  while (hi - lo > 1) { const m = (lo + hi) >> 1; if (tr[m].t < t) lo = m; else hi = m; }
+  return Math.abs(tr[lo].t - t) <= Math.abs(tr[hi].t - t) ? lo : hi;
+}
+const minR = () => 0.02 * Math.min(S.W || 1000, S.H || 1000);
+function calR() { return S.cal ? Math.hypot(S.cal.ex - S.cal.cx, S.cal.ey - S.cal.cy) : 0; }
+function handles() {
+  const h = [], c = S.cal;
+  if (c && S.mode === 'ready') {
+    h.push({ x: c.cx, y: c.cy, set: p => { c.ex += p.x - c.cx; c.ey += p.y - c.cy; c.cx = p.x; c.cy = p.y; c.r = calR(); } });
+    h.push({ x: c.ex, y: c.ey, set: p => { c.ex = p.x; c.ey = p.y; c.r = calR(); } });
+  }
+  if (S.mode === 'fix') {
+    const i = nearestIdx(v.currentTime);
+    if (i >= 0) { const q = S.track[i]; h.push({ x: q.x, y: q.y, set: p => { q.x = p.x; q.y = p.y; q.s = 1; } }); }
+  }
+  if (S.mode === 'view' || S.mode === 'angle' || S.mode === 'line') for (const d of S.draw) for (const q of d.pts) h.push({ x: q.x, y: q.y, set: p => { q.x = p.x; q.y = p.y; } });
+  return h;
+}
+ov.addEventListener('pointerdown', e => {
+  if (!S.W || S.busy) return;
+  const p = evPt(e), tol = 24 * S.W / ov.getBoundingClientRect().width;
+  let best = null, bd = tol;
+  for (const h of handles()) { const d = Math.hypot(h.x - p.x, h.y - p.y); if (d < bd) { bd = d; best = h; } }
+  if (best) { S.drag = best; try { ov.setPointerCapture(e.pointerId); } catch (_) {} e.preventDefault(); return; }
+  if (S.mode === 'calib1') { log('cal1', { x: p.x, y: p.y, vt: v.currentTime }); v.pause(); if (v.currentTime < S.tin || v.currentTime > S.tout) v.currentTime = clampT(v.currentTime); S.cal = { cx: p.x, cy: p.y, ex: p.x, ey: p.y, r: 0, t: v.currentTime }; setMode('calib2'); }
+  else if (S.mode === 'calib2') {
+    log('cal2', { x: p.x, y: p.y, r: Math.hypot(p.x - S.cal.cx, p.y - S.cal.cy) });
+    if (Math.hypot(p.x - S.cal.cx, p.y - S.cal.cy) < minR()) { $('hint').textContent = 'Toto je príliš blízko stredu. Ťukni na vonkajší okraj kotúča (žltý/farebný okraj, nie stred).'; return; }
+    S.cal.ex = p.x; S.cal.ey = p.y; S.cal.r = calR(); setMode('ready');
+  }
+  else if (S.mode === 'angle' || S.mode === 'line') {
+    S.tmp.push(p);
+    if (S.tmp.length === (S.mode === 'angle' ? 3 : 2)) { S.draw.push({ type: S.mode, pts: S.tmp }); S.tmp = []; }
+    draw();
+  }
+});
+ov.addEventListener('pointermove', e => { if (!S.drag) return; const p = evPt(e); S.drag.set(p); S.loupe = p; draw(); });
+const endDrag = () => { if (!S.drag) return; S.drag = null; S.loupe = null; if (S.cal) log('drag', { mode: S.mode, r: calR() });
+  if (S.mode === 'ready' && S.cal && calR() < minR()) $('hint').textContent = 'Kruh kotúča je príliš malý – potiahni žltý bod na vonkajší okraj kotúča.'; if ((S.mode === 'ready' || S.mode === 'fix') && S.track.length) compute(); ui(); draw(); };
+ov.addEventListener('pointerup', endDrag); ov.addEventListener('pointercancel', endDrag);
+
+['angle', 'line', 'fix'].forEach(id => $(id).addEventListener('click', () => { v.pause(); setMode(S.mode === id ? (S.track.length ? 'view' : (S.cal ? 'ready' : 'calib1')) : id); }));
+$('undo').addEventListener('click', () => { if (S.tmp.length) S.tmp.pop(); else S.draw.pop(); draw(); });
+$('clr').addEventListener('click', () => { S.draw = []; S.tmp = []; draw(); });
+
+/* ---------- automatická detekcia kotúča (kruhy podľa hrán, Hough s gradientom) ---------- */
+const dcv = document.createElement('canvas'), dctx = dcv.getContext('2d', { willReadFrequently: true });
+function detectPlates(top) {
+  const k = Math.min(1, 640 / Math.max(S.W, S.H)), W = Math.max(32, Math.round(S.W * k)), H = Math.max(32, Math.round(S.H * k)), N = W * H;
+  dcv.width = W; dcv.height = H; dctx.drawImage(v, 0, 0, W, H);
+  const d = dctx.getImageData(0, 0, W, H).data;
+  let g = new Float32Array(N), t = new Float32Array(N);
+  for (let i = 0, j = 0; i < N; i++, j += 4) g[i] = 0.299 * d[j] + 0.587 * d[j + 1] + 0.114 * d[j + 2];
+  const K = [1, 4, 6, 4, 1];   // rozmazanie 5×5 proti šumu
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { let a = 0; for (let q = -2; q <= 2; q++) a += K[q + 2] * g[y * W + Math.min(W - 1, Math.max(0, x + q))]; t[y * W + x] = a / 16; }
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { let a = 0; for (let q = -2; q <= 2; q++) a += K[q + 2] * t[Math.min(H - 1, Math.max(0, y + q)) * W + x]; g[y * W + x] = a / 16; }
+  const gx = new Float32Array(N), gy = new Float32Array(N), mg = new Float32Array(N); let mmax = 0;
+  for (let y = 1; y < H - 1; y++) for (let x = 1; x < W - 1; x++) {
+    const i = y * W + x;
+    const a = g[i - W - 1], b = g[i - W], c = g[i - W + 1], e = g[i - 1], f = g[i + 1], h = g[i + W - 1], l = g[i + W], m = g[i + W + 1];
+    const sx = (c + 2 * f + m) - (a + 2 * e + h), sy = (h + 2 * l + m) - (a + 2 * b + c);
+    gx[i] = sx; gy[i] = sy; mg[i] = Math.hypot(sx, sy); if (mg[i] > mmax) mmax = mg[i];
+  }
+  if (mmax <= 0) return [];
+  const hb = new Uint32Array(256); for (let i = 0; i < N; i++) hb[Math.min(255, Math.floor(mg[i] / mmax * 255))]++;
+  let acc = 0, tb = 255; for (let b = 0; b < 256; b++) { acc += hb[b]; if (acc >= 0.9 * N) { tb = b; break; } }
+  const thr = (tb + 1) / 255 * mmax, ex = [], ey = [], eu = [], ev = [];
+  for (let i = 0; i < N; i++) if (mg[i] > thr) { ex.push(i % W); ey.push((i / W) | 0); eu.push(gx[i] / mg[i]); ev.push(gy[i] / mg[i]); }
+  const md = Math.min(W, H), rmin = Math.max(4, Math.round(0.05 * md)), rmax = Math.round(0.32 * md), A = new Float32Array(N);
+  for (let e = 0; e < ex.length; e++) for (let r = rmin; r <= rmax; r++) for (const sg of [1, -1]) {
+    const cx = Math.round(ex[e] + sg * eu[e] * r), cy = Math.round(ey[e] + sg * ev[e] * r);
+    if (cx >= 0 && cy >= 0 && cx < W && cy < H) A[cy * W + cx]++;
+  }
+  for (let y = 0; y < H; y++) { let a = 0; for (let x = 0; x < W; x++) { a += A[y * W + x] - (x >= 5 ? A[y * W + x - 5] : 0); t[y * W + x] = a; } }
+  for (let x = 0; x < W; x++) { let a = 0; for (let y = 0; y < H; y++) { a += t[y * W + x] - (y >= 5 ? t[(y - 5) * W + x] : 0); A[y * W + x] = a / 25; } }
+  const out = [];
+  for (let c = 0; c < (top || 5) * 3; c++) {
+    let bi = 0; for (let i = 1; i < N; i++) if (A[i] > A[bi]) bi = i;
+    const vv = A[bi]; if (!(vv > 0)) break;
+    const X = Math.max(0, bi % W - 2), Y = Math.max(0, ((bi / W) | 0) - 2);   // -2: vyrovnanie posunu kĺzavého súčtu 5×5
+    for (let y = Math.max(0, Y - rmin); y <= Math.min(H - 1, Y + rmin); y++) for (let x = Math.max(0, X - rmin); x <= Math.min(W - 1, X + rmin); x++) if ((x - X) ** 2 + (y - Y) ** 2 <= rmin * rmin) A[y * W + x] = 0;
+    // polomer zvlášť zvisle (hore/dole) a vodorovne; natočený kotúč je elipsa, skutočný polomer = väčšia poloos
+    const hv = new Float64Array(rmax + 3), hh = new Float64Array(rmax + 3);
+    for (let e = 0; e < ex.length; e++) {
+      const dx = ex[e] - X, dy = ey[e] - Y, dd = Math.hypot(dx, dy); if (dd < rmin || dd > rmax) continue;
+      if (Math.abs((dx * eu[e] + dy * ev[e]) / dd) > 0.85) (Math.abs(dy) >= Math.abs(dx) ? hv : hh)[Math.round(dd)]++;
+    }
+    const peak = hs => { let br = rmin, bs = -1; for (let r = rmin; r <= rmax; r++) { const sm = hs[r - 1] + hs[r] + hs[r + 1]; if (sm > bs) { bs = sm; br = r; } } return [br, bs]; };
+    const both = hv.map((q, i) => q + hh[i]), [r0, s0] = peak(both), [rv, sv] = peak(hv), [rh, sh] = peak(hh);
+    const near = q => Math.abs(q - r0) <= 0.15 * r0;
+    let br = r0; if (near(rv) && sv > 0.15 * s0) br = Math.max(br, rv); if (near(rh) && sh > 0.15 * s0) br = Math.max(br, rh);
+    const cov = s0 / (2 * Math.PI * r0);
+    // 0,98: hrana po Sobelovi a zaokrúhlení vychádza o ~2 % ďalej (overené na videách so známym polomerom)
+    out.push({ x: X / k, y: Y / k, r: 0.98 * br / k, rv: rv / k, rh: rh / k, votes: vv, cov, score: vv * cov });
+  }
+  out.sort((a, b) => b.score - a.score);
+  return out.slice(0, top || 5);
+}
+function useCand(i) {
+  const c = S.cands[i]; if (!c) return;
+  S.ci = i; S.cal = { cx: c.x, cy: c.y, ex: c.x, ey: c.y - c.r, r: c.r, t: v.currentTime, auto: true };
+  S.track = []; S.res = null; metrics(); chart();
+  setMode('ready');
+  $('hint').textContent = `Kotúč nájdený automaticky (${i + 1}. z ${S.cands.length}). Ak nesedí, stlač Iný kotúč, potiahni body alebo ho označ ručne. Potom 2. Analyzovať.`;
+  ui();
+}
+async function autoDetect(reason) {
+  if (!S.W || S.busy || S.pxBlocked) return;
+  v.pause();
+  const a = performance.now();
+  try { S.cands = detectPlates(5); } catch (e) { log('deterr', { msg: String(e.message) }); S.cands = []; }
+  log('detect', { why: reason, vt: v.currentTime, ms: performance.now() - a, n: S.cands.length, best: S.cands[0] ? [Math.round(S.cands[0].x), Math.round(S.cands[0].y), Math.round(S.cands[0].r), Math.round(S.cands[0].score)] : null });
+  if (S.cands.length) useCand(0);
+  else { setMode('calib1'); $('hint').textContent = 'Kotúč sa nepodarilo nájsť automaticky. Označ ho ručne: ťukni do stredu kotúča, potom na jeho okraj.'; }
+}
+$('calib').addEventListener('click', () => { autoDetect('button'); });
+$('nextc').addEventListener('click', () => { if (S.cands && S.cands.length) useCand(((S.ci || 0) + 1) % S.cands.length); });
+$('manual').addEventListener('click', () => { v.pause(); setMode('calib1'); });
+
+/* ---------- sledovanie činky (normalizovaná korelácia) ---------- */
+function gray() {
+  pctx.drawImage(v, 0, 0, pc.width, pc.height);
+  const d = pctx.getImageData(0, 0, pc.width, pc.height).data, g = new Float32Array(pc.width * pc.height);
+  for (let i = 0, j = 0; i < g.length; i++, j += 4) g[i] = 0.299 * d[j] + 0.587 * d[j + 1] + 0.114 * d[j + 2];
+  return g;
+}
+// Sledovanie zo snímky na snímku vo farbe (RGB): vzor = okolie stredu kotúča (polomer 0,5 r) z predošlej snímky.
+// Zvládne otočenie osi, rozmazanie aj natočenie kotúča do elipsy, lebo sa medzi snímkami mení len trochu.
+function frameRGB() { pctx.drawImage(v, 0, 0, pc.width, pc.height); return pctx.getImageData(0, 0, pc.width, pc.height).data; }
+function patchRGB(d, cx, cy, h) {
+  const W = pc.width, H = pc.height, n = 2 * h + 1, p = new Float32Array(n * n * 3), x0 = Math.round(cx), y0 = Math.round(cy);
+  let k = 0;
+  for (let j = -h; j <= h; j++) {
+    const yy = Math.min(H - 1, Math.max(0, y0 + j));
+    for (let i = -h; i <= h; i++) { const xx = Math.min(W - 1, Math.max(0, x0 + i)), o = (yy * W + xx) * 4; p[k++] = d[o]; p[k++] = d[o + 1]; p[k++] = d[o + 2]; }
+  }
+  return p;
+}
+function nccRGB(d, T, h, cx, cy, st) {
+  const W = pc.width, H = pc.height, n = 2 * h + 1;
+  let a0s = 0, a1s = 0, a2s = 0, b0s = 0, b1s = 0, b2s = 0, aa = 0, bb = 0, ab = 0, c = 0;
+  for (let j = -h; j <= h; j += st) {
+    const yy = cy + j; if (yy < 0 || yy >= H) continue;
+    const row = yy * W, tr = (j + h) * n + h;
+    for (let i = -h; i <= h; i += st) {
+      const xx = cx + i; if (xx < 0 || xx >= W) continue;
+      const o = (row + xx) * 4, t = (tr + i) * 3;
+      const a0 = d[o], a1 = d[o + 1], a2 = d[o + 2], b0 = T[t], b1 = T[t + 1], b2 = T[t + 2];
+      a0s += a0; a1s += a1; a2s += a2; b0s += b0; b1s += b1; b2s += b2;
+      aa += a0 * a0 + a1 * a1 + a2 * a2; bb += b0 * b0 + b1 * b1 + b2 * b2; ab += a0 * b0 + a1 * b1 + a2 * b2; c++;
+    }
+  }
+  if (c < 9) return -1;
+  const va = aa - (a0s * a0s + a1s * a1s + a2s * a2s) / c, vb = bb - (b0s * b0s + b1s * b1s + b2s * b2s) / c;
+  if (va < 1e-3 || vb < 1e-3) return 0;
+  return (ab - (a0s * b0s + a1s * b1s + a2s * b2s) / c) / Math.sqrt(va * vb);
+}
+function trackFrame(d, st) {
+  const lim = st.S * 0.7, cl = q => Math.max(-lim, Math.min(lim, q));
+  const px = Math.round(st.x + cl(st.vx)), py = Math.round(st.y + cl(st.vy));
+  let best = -2, bx = px, by = py;
+  for (let dy = -st.S; dy <= st.S; dy += 2) for (let dx = -st.S; dx <= st.S; dx += 2) {
+    const s = nccRGB(d, st.T, st.h, px + dx, py + dy, 2); if (s > best) { best = s; bx = px + dx; by = py + dy; }
+  }
+  const cx = bx, cy = by; best = -2;
+  for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) {
+    const s = nccRGB(d, st.T, st.h, cx + dx, cy + dy, 1); if (s > best) { best = s; bx = cx + dx; by = cy + dy; }
+  }
+  const f = (dx, dy) => nccRGB(d, st.T, st.h, bx + dx, by + dy, 1);
+  const sub = (a, b, c) => { const q = a - 2 * b + c; return q < 0 ? Math.max(-0.5, Math.min(0.5, 0.5 * (a - c) / q)) : 0; };
+  const nx = bx + sub(f(-1, 0), best, f(1, 0)), ny = by + sub(f(0, -1), best, f(0, 1));
+  st.vx = nx - st.x; st.vy = ny - st.y; st.x = nx; st.y = ny;
+  if (best > 0.5 && best < 0.9) st.T = patchRGB(d, nx, ny, st.h); // obnov vzor, až keď prestane sedieť (bez postupného posunu)
+  return best;
+}
+
+async function analyzeFrom(t0, start) {
+  log('analyze', { t0, x: start.x, y: start.y, r: calR(), tin: S.tin, tout: S.tout, rate: +$('arate').value, k: S.k, pw: pc.width, ph: pc.height });
+  S.busy = true; S.stop = false; setMode('run'); ui();
+  v.pause();
+  await seekTo(t0);
+  // rozlíšenie sledovania: polomer kotúča ≈ 60 px (rýchlejšie pri 4K, rovnako presné)
+  S.k = Math.min(1, 640 / Math.max(S.W, S.H), 60 / Math.max(1, calR()));
+  pc.width = Math.max(16, Math.round(S.W * S.k)); pc.height = Math.max(16, Math.round(S.H * S.k));
+  const rp = calR() * S.k;
+  const st = { x: start.x * S.k, y: start.y * S.k, vx: 0, vy: 0, rp, h: Math.max(5, Math.round(rp * 0.5)), S: Math.max(8, Math.min(48, Math.round(rp * 0.7))) };
+  let g;
+  try { g = frameRGB(); } catch (e) { S.busy = false; setMode('ready'); $('hint').textContent = 'Prehliadač nedovolí čítať obraz videa: ' + e.name + '. Pošli mi riadok nižšie.'; return; }
+  st.T = patchRGB(g, st.x, st.y, st.h);
+  if (rp < 12) log('small', { rp });
+  S.track = S.track.filter(p => p.t < t0 - 1e-4);
+  S.track.push({ t: t0, x: start.x, y: start.y, s: 1 });
+  let last = t0, lost = 0;
+  const bar = $('prog').firstElementChild;
+  const push = (t, s) => {
+    S.track.push({ t, x: st.x / S.k, y: st.y / S.k, s });
+    lost = s < 0.35 ? lost + 1 : 0;
+    bar.style.width = (100 * (t - t0) / Math.max(0.01, S.tout - t0)).toFixed(1) + '%';
+    $('seek').value = t; draw();
+  };
+  S.err = null;
+  let wall = performance.now(), nudged = false, nfr = 0, ms = 0;
+  await new Promise(res => {
+    let done = false, dog = 0;
+    const fin = () => { if (done) return; done = true; log('fin', { n: nfr, stop: S.stop ? 1 : 0, lost, err: S.err || undefined, vt: v.currentTime, ended: v.ended ? 1 : 0 }); clearInterval(dog); S.fin = null; v.removeEventListener('ended', fin); v.pause(); res(); };
+    S.fin = fin;
+    v.addEventListener('ended', fin);
+    const step = t => {
+      const a = performance.now(); g = frameRGB(); const sc = trackFrame(g, st); push(t, sc); last = t; nfr++; const dt = performance.now() - a; ms += dt; wall = performance.now();
+      if (nfr % 10 === 1 || sc < 0.5 || dt > 80) log('frame', { n: nfr, mt: t, ms: dt, sc, x: st.x / S.k, y: st.y / S.k });
+      $('hint').textContent = `Analyzujem… ${fmt(t - t0, 2)} s z ${fmt(S.tout - t0, 2)} s · ${nfr} snímok · ${fmt(ms / nfr, 0)} ms/snímka`;
+    };
+    dog = setInterval(() => {
+      const idle = performance.now() - wall;
+      if (idle > 2500 && !nudged) { nudged = true; log('dog', { idle, paused: v.paused, rs: v.readyState, vt: v.currentTime }); v.play().catch(e => log('playerr', { msg: String(e.message) })); }
+      if (idle > 6000) { S.err = 'Prehliadač prestal posielať snímky (stojí na ' + fmt(v.currentTime, 2) + ' s, paused=' + v.paused + ', readyState=' + v.readyState + ').'; fin(); }
+    }, 500);
+    if (RVFC) {
+      const cb = (now, md) => {
+        if (done) return;
+        if (S.stop || lost > 12) { fin(); return; }
+        try { const t = md.mediaTime; if (t >= S.tout) { fin(); return; } if (t > last + 1e-4) step(t); }
+        catch (e) { S.err = 'Chyba pri čítaní snímky: ' + e.name + ' – ' + e.message; fin(); return; }
+        v.requestVideoFrameCallback(cb);
+      };
+      v.requestVideoFrameCallback(cb);
+      v.playbackRate = +$('arate').value;
+      v.play().catch(e => { log('playerr', { msg: String(e.message), rate: v.playbackRate }); v.playbackRate = 1; v.play().catch(e2 => { log('playerr2', { msg: String(e2.message) }); fin(); }); });
+    } else {
+      (async () => {
+        const dt = 1 / 30;
+        try { while (!S.stop && lost <= 12 && last + dt < S.tout) { await seekTo(last + dt); step(last + dt); } }
+        catch (e) { S.err = 'Chyba pri čítaní snímky: ' + e.name + ' – ' + e.message; }
+        fin();
+      })();
+    }
+  });
+  S.busy = false;
+  compute();
+  setMode('view');
+  if (lost > 12) $('hint').textContent = 'Sledovanie sa zastavilo: kotúč sa stratil. Použi Opraviť bod a Sledovať odtiaľto.';
+  if (S.err) { $('hint').textContent = S.err; $('diag').textContent += ' · ' + S.err; }
+  if (nfr) $('diag').textContent = $('diag').textContent.replace(/ · analýza:.*$/, '') + ` · analýza: ${nfr} snímok, ${fmt(ms / nfr, 0)} ms/snímka`;
+  await seekTo(t0 + 0.0005); refresh();
+}
+$('run').addEventListener('click', () => { if (S.cal) { S.track = []; analyzeFrom(S.cal.t, { x: S.cal.cx, y: S.cal.cy }); } });
+$('stop').addEventListener('click', () => { S.stop = true; if (S.fin) S.fin(); });
+$('rerun').addEventListener('click', () => {
+  const i = nearestIdx(v.currentTime); if (i < 0) return;
+  const q = S.track[i]; analyzeFrom(q.t, { x: q.x, y: q.y });
+});
+
+/* ---------- výpočet ---------- */
+function compute() {
+  if (!S.cal || S.track.length < 6) { S.res = null; metrics(); chart(); return; }
+  const tr = S.track.slice().sort((a, b) => a.t - b.t);
+  log('compute', { n: tr.length, cal: !!S.cal });
+  S.res = P.analyze(tr, { r: calR(), cx: S.cal.cx, cy: S.cal.cy, dir: +$('facing').value, plateMm: +$('plate').value || 450, fromFloor: $('floor').checked, cutoff: 12, kind: KIND[$('kind').value], barKg: +$('barkg').value || 0, bodyKg: +$('bodykg').value || 0, heightCm: +$('hcm').value || 0 });
+  if (S.res) log('res', { kg: +$('barkg').value || 0, pmax: S.res.m.pmax, vmax: S.res.m.vmax, ymax: S.res.m.ymax, fs: S.res.m.fs, drop: S.res.m.drop, warn: S.res.warn.length });
+  metrics(); chart(); draw();
+}
+$('kind').addEventListener('change', () => { const k = KIND[$('kind').value]; $('floor').checked = !(k === 'C' || k === 'D'); compute(); });
+['facing', 'floor', 'plate', 'barkg', 'bodykg', 'hcm'].forEach(id => $(id).addEventListener('change', () => { store(); compute(); }));
+// zapamätať údaje o vzpieračovi na tomto zariadení
+function store() { try { localStorage.setItem('wla-inputs', JSON.stringify({ barkg: $('barkg').value, bodykg: $('bodykg').value, hcm: $('hcm').value, plate: $('plate').value })); } catch (_) {} }
+try { const q = JSON.parse(localStorage.getItem('wla-inputs') || '{}'); for (const k in q) if ($(k) && q[k]) $(k).value = q[k]; } catch (_) {}
+
+function spAt(t) {
+  const R = S.res; if (!R) return 0;
+  const i = Math.max(0, Math.min(R.T.length - 1, Math.round((t - R.T[0]) / R.m.dt)));
+  return R.sp[i];
+}
+const card = (l, val, unit, ref) => `<div class="m"><div class="l">${l}</div><div class="v">${val}<small>${unit}</small></div>${ref ? `<div class="r">${ref}</div>` : ''}</div>`;
+function metrics() {
+  const box = $('mets'), wl = $('warn');
+  if (!S.res) { box.innerHTML = '<div class="m"><div class="l">Metriky sa zobrazia po analýze.</div></div>'; wl.innerHTML = ''; return; }
+  const m = S.res.m, k = m.kind, cm = x => fmt(x * 100, 1), fl = $('floor').checked;
+  const hl = fl ? 'nad zemou' : 'od štartu';
+  let h = '';
+  if (k === 'A' || k === 'B') {
+    h += card('Max. rýchlosť (Vmax)', fmt(m.vmax), 'm/s', k === 'A' ? 'elita trh: 1,7–2,0' : '');
+    h += card('Max. výška (Ymax) ' + hl, fmt(m.ymax), 'm', k === 'A' && fl ? 'elita trh: ≈ 1,0' : '');
+    h += card('Strata rýchlosti v prechode', fmt(m.vloss), 'm/s', 'ideál 0 · upozornenie nad 0,05');
+    if (m.v1 != null) h += card('Rýchlosť na konci 1. ťahu', fmt(m.v1), 'm/s', fmt(m.v1rel, 0) + ' % Vmax (elita ≈ 70 %)');
+    else h += card('Rýchlosť na konci 1. ťahu', '–', '', 'rýchlosť v prechode neklesla, plynulé zrýchlenie');
+    h += card('X1 k telu (1. ťah)', cm(m.x1), 'cm', 'elita: 4–8 cm');
+    h += card('X2 od tela (2. ťah)', cm(m.x2), 'cm', 'elita: 4–8 cm');
+    h += card('Trvanie ťahu (po Vmax)', fmt(m.tPull, 2), 's', '');
+  }
+  if (k === 'A') {
+    if (m.iCatch != null) {
+      h += card('Pokles pri zachytení', cm(m.drop), 'cm', 'elita trh: 13–17 cm');
+      if (m.catchRel != null) h += card('Výška zachytenia', fmt(m.catchRel, 0), '% Ymax', 'elita trh: 82–87 %');
+      h += card('Čas podsedu (Vmax → zachytenie)', fmt(m.tUnder, 2), 's', 'kratšie je lepšie');
+      h += card('Slučka (Xloop)', cm(m.xloop), 'cm', 'elita: 8–15 cm');
+      h += card('Čistý posun (Xnet)', cm(m.xnet), 'cm', 'záporné = k telu');
+    } else h += card('Zachytenie', '–', '', 'nenašlo sa: analyzuj až po zachytenie');
+  }
+  if (k === 'C') {
+    h += card('Hĺbka podrepu', cm(m.dip), 'cm', 'prax: 8–12 % výšky vzpierača');
+    h += card('Max. rýchlosť výrazu', fmt(m.vmax), 'm/s', '');
+    h += card('Posun činky v podrepe', cm(m.dipDrift), 'cm', 'upozornenie nad 3 cm');
+    if (m.iCatch != null) { h += card('Pokles pod činku', cm(m.drop), 'cm', ''); h += card('Čas výraz → zachytenie', fmt(m.tUnder, 2), 's', ''); }
+  }
+  if (k === 'D' || k === 'E') {
+    h += card('Max. rýchlosť hore', fmt(m.vup), 'm/s', '');
+    h += card('Priem. rýchlosť hore', fmt(m.vmean), 'm/s', 'porovnávaj s vlastnými sériami');
+    h += card('Rozsah pohybu', cm(m.rom), 'cm', '');
+    h += card('Horizontálny rozsah dráhy', cm(m.xrange), 'cm', 'menej = zvislejšia dráha');
+  }
+  if (m.pmax != null) {
+    const ph = k === 'C' ? 'vo výraze' : (k === 'D' || k === 'E') ? 'hore' : 'v ťahu';
+    h += card('Max. výkon ' + ph, fmt(m.pmax, 0), 'W', m.pmaxRel != null ? fmt(m.pmaxRel, 1) + ' W/kg telesnej hmotnosti' : 'zadaj hmotnosť vzpierača pre W/kg');
+    h += card('Priem. výkon ' + ph, fmt(m.pmean, 0), 'W', m.pmeanRel != null ? fmt(m.pmeanRel, 1) + ' W/kg' : '');
+    h += card('Max. sila na činku', fmt(m.fmax, 0), 'N', fmt(m.fRel, 2) + '× hmotnosti činky');
+    h += card('Práca ' + ph, fmt(m.work, 0), 'J', 'zdvih + pohybová energia');
+  } else h += card('Výkon a sila', '–', '', 'zadaj hmotnosť činky (kg)');
+  if (m.ymaxRel != null) h += card('Ymax / výška vzpierača', fmt(m.ymaxRel, 0), '%', 'koľko vysoko ide činka voči postave');
+  if (m.dipRel != null) h += card('Hĺbka podrepu / výška', fmt(m.dipRel, 1), '%', 'prax: 8–12 %');
+  if (+$('facing').value === 0) h += card('Smer vzpierača', m.dirAuto ? (m.dir > 0 ? 'doprava' : 'doľava') : '?', '', m.dirAuto ? 'určené automaticky' : 'nedá sa určiť – vyber ručne');
+  h += card('Snímková frekvencia', fmt(m.fs, 0), 'fps', m.fs < 50 ? 'málo na ťah a podsed' : 'filter ' + fmt(m.fc, 0) + ' Hz');
+  box.innerHTML = h;
+  const W = S.res.warn;
+  wl.innerHTML = W.length ? W.map((w, i) => `<li data-i="${i}">⚠︎ ${w.text} · ukáž snímku</li>`).join('') : '<li class="ok">Žiadne upozornenie podľa predvolených prahov.</li>';
+}
+$('warn').addEventListener('click', e => {
+  const li = e.target.closest('li[data-i]'); if (!li || !S.res) return;
+  const w = S.res.warn[+li.dataset.i]; v.pause(); v.currentTime = S.res.T[w.i] + 0.0005;
+  stage.scrollIntoView({ behavior: 'smooth', block: 'center' });
+});
+$('copy').addEventListener('click', async () => {
+  if (!S.res) return;
+  const R = S.res, t0 = R.T[0];
+  let s = 't_s;x_m;vyska_m;vx_ms;vy_ms;ay_ms2' + (R.pw ? ';vykon_W' : '') + '\n';
+  for (let i = 0; i < R.T.length; i++) s += [R.T[i] - t0, R.x[i], R.y[i], R.vx[i], R.vy[i], R.ay[i]].concat(R.pw ? [R.pw[i]] : []).map(x => x.toFixed(4).replace('.', ',')).join(';') + '\n';
+  const ta = $('csv'); ta.value = s;
+  try { await navigator.clipboard.writeText(s); $('copied').textContent = 'Skopírované – vlož do Excelu alebo Numbers.'; ta.hidden = true; }
+  catch (_) { ta.hidden = false; ta.select(); $('copied').textContent = 'Označ text nižšie a skopíruj ho.'; }
+});
+
+/* ---------- kreslenie na video ---------- */
+const col = f => `hsl(${Math.round(220 - 220 * Math.min(1, Math.max(0, f)))} 90% 50%)`;
+function label(c, text, x, y) {
+  const d = dpr(); c.font = `600 ${13 * d}px Inter, system-ui, sans-serif`;
+  const w = c.measureText(text).width + 10 * d, h = 20 * d;
+  const lx = Math.min(ov.width - w - 2, Math.max(2, x)), ly = Math.min(ov.height - h - 2, Math.max(2, y));
+  c.fillStyle = 'rgba(0,0,0,.72)'; c.fillRect(lx, ly, w, h);
+  c.fillStyle = '#fff'; c.textBaseline = 'middle'; c.fillText(text, lx + 5 * d, ly + h / 2);
+}
+function shape(c, d, s, temp) {
+  const D = dpr(), P2 = d.pts.map(p => ({ x: p.x * s, y: p.y * s }));
+  c.strokeStyle = '#f2c200'; c.fillStyle = '#f2c200'; c.lineWidth = 2.5 * D;
+  c.beginPath(); P2.forEach((p, i) => i ? c.lineTo(p.x, p.y) : c.moveTo(p.x, p.y)); c.stroke();
+  P2.forEach(p => { c.beginPath(); c.arc(p.x, p.y, 5 * D, 0, 7); c.fill(); });
+  if (temp) return;
+  if (d.type === 'angle' && P2.length === 3) {
+    const [a, b, e] = d.pts, a1 = Math.atan2(a.y - b.y, a.x - b.x), a2 = Math.atan2(e.y - b.y, e.x - b.x);
+    let ang = Math.abs(a1 - a2) * 180 / Math.PI; if (ang > 180) ang = 360 - ang;
+    let st = a1, en = a2, df = en - st; while (df > Math.PI) df -= 2 * Math.PI; while (df < -Math.PI) df += 2 * Math.PI;
+    c.beginPath(); c.arc(P2[1].x, P2[1].y, 22 * D, st, st + df, df < 0); c.stroke();
+    label(c, fmt(ang, 0) + '°', P2[1].x + 14 * D, P2[1].y - 30 * D);
+  }
+  if (d.type === 'line' && P2.length === 2) {
+    const [a, b] = d.pts, px = Math.hypot(b.x - a.x, b.y - a.y);
+    const mm = S.cal && calR() > 3 ? px * (+$('plate').value || 450) / (2 * calR()) : null;
+    const vert = Math.atan2(Math.abs(b.x - a.x), Math.abs(b.y - a.y)) * 180 / Math.PI;
+    label(c, (mm != null ? fmt(mm / 10, 1) + ' cm · ' : '') + fmt(vert, 0) + '° od zvislice', (P2[0].x + P2[1].x) / 2 + 8 * D, (P2[0].y + P2[1].y) / 2 - 10 * D);
+  }
+}
+function draw() {
+  if (!S.W) return;
+  const c = oc, s = ov.width / S.W, D = dpr();
+  c.clearRect(0, 0, ov.width, ov.height);
+  const cal = S.cal, r = calR();
+  if (cal && r > 3) {
+    c.save(); c.setLineDash([6 * D, 6 * D]); c.strokeStyle = 'rgba(255,255,255,.75)'; c.lineWidth = 1.2 * D;
+    c.beginPath(); c.moveTo(cal.cx * s, 0); c.lineTo(cal.cx * s, ov.height); c.stroke(); c.restore();
+  }
+  const tr = S.track;
+  if (tr.length > 1) {
+    const vm = S.res ? Math.max(0.4, S.res.m.vmax) : 2;
+    c.lineCap = 'round';
+    c.strokeStyle = 'rgba(0,0,0,.55)'; c.lineWidth = 6 * D; c.beginPath();
+    tr.forEach((p, i) => i ? c.lineTo(p.x * s, p.y * s) : c.moveTo(p.x * s, p.y * s)); c.stroke();
+    c.lineWidth = 3.5 * D;
+    for (let i = 1; i < tr.length; i++) {
+      c.strokeStyle = S.res ? col(spAt(tr[i].t) / vm) : '#f2c200';
+      c.beginPath(); c.moveTo(tr[i - 1].x * s, tr[i - 1].y * s); c.lineTo(tr[i].x * s, tr[i].y * s); c.stroke();
+    }
+    const i = nearestIdx(v.currentTime), q = tr[i];
+    if (q && Math.abs(q.t - v.currentTime) < 0.06) {
+      c.strokeStyle = S.mode === 'fix' ? '#f2c200' : '#fff'; c.lineWidth = 2 * D;
+      c.beginPath(); c.arc(q.x * s, q.y * s, r * s, 0, 7); c.stroke();
+      c.fillStyle = S.mode === 'fix' ? '#f2c200' : '#fff'; c.beginPath(); c.arc(q.x * s, q.y * s, (S.mode === 'fix' ? 8 : 4) * D, 0, 7); c.fill();
+      if (S.res) {
+        const R = S.res, j = Math.max(0, Math.min(R.T.length - 1, Math.round((q.t - R.T[0]) / R.m.dt)));
+        label(c, `${fmt(R.vy[j])} m/s · ${fmt(R.y[j])} m`, q.x * s + r * s + 6 * D, q.y * s - 10 * D);
+      }
+    }
+  }
+  if (cal && (S.mode === 'calib2' || S.mode === 'ready' || !tr.length)) {
+    c.strokeStyle = '#f2c200'; c.fillStyle = '#f2c200'; c.lineWidth = 2 * D;
+    if (r > 3) { c.beginPath(); c.arc(cal.cx * s, cal.cy * s, r * s, 0, 7); c.stroke(); c.beginPath(); c.arc(cal.ex * s, cal.ey * s, 7 * D, 0, 7); c.fill(); }
+    c.beginPath(); c.arc(cal.cx * s, cal.cy * s, 7 * D, 0, 7); c.fill();
+  }
+  for (const d of S.draw) shape(c, d, s, false);
+  if (S.tmp.length) shape(c, { type: S.mode, pts: S.tmp }, s, true);
+  if (S.loupe) loupe(c, S.loupe, s, D);
+}
+// lupa: 3× zväčšené okolie bodu, ktorý práve ťaháš
+function loupe(c, p, s, D) {
+  const L = Math.min(80 * D, ov.width * 0.22), Z = 3, m = 10 * D;
+  const left = p.x * s > ov.width * 0.4, cx = left ? m + L : ov.width - m - L, cy = m + L;
+  const half = L / s / Z;
+  c.save(); c.beginPath(); c.arc(cx, cy, L, 0, 7); c.clip();
+  c.fillStyle = '#000'; c.fillRect(cx - L, cy - L, 2 * L, 2 * L);
+  try { c.drawImage(v, p.x - half, p.y - half, 2 * half, 2 * half, cx - L, cy - L, 2 * L, 2 * L); } catch (_) {}
+  c.strokeStyle = '#f2c200'; c.lineWidth = 1.5 * D;
+  c.beginPath(); c.moveTo(cx - L, cy); c.lineTo(cx - 6 * D, cy); c.moveTo(cx + 6 * D, cy); c.lineTo(cx + L, cy);
+  c.moveTo(cx, cy - L); c.lineTo(cx, cy - 6 * D); c.moveTo(cx, cy + 6 * D); c.lineTo(cx, cy + L); c.stroke();
+  c.restore();
+  c.strokeStyle = '#fff'; c.lineWidth = 2 * D; c.beginPath(); c.arc(cx, cy, L, 0, 7); c.stroke();
+}
+
+/* ---------- graf ---------- */
+function chart() {
+  const cv = $('ch'), r = cv.getBoundingClientRect(), D = dpr();
+  if (!r.width) return;
+  cv.width = Math.round(r.width * D); cv.height = Math.round(r.height * D);
+  const c = cv.getContext('2d'), ink = getComputedStyle(document.body).color, mute = getComputedStyle(document.querySelector('.ver') || document.body).color;
+  c.clearRect(0, 0, cv.width, cv.height);
+  c.font = `${12 * D}px Inter, system-ui, sans-serif`; c.textBaseline = 'middle';
+  if (!S.res) { c.fillStyle = mute; c.fillText('Graf sa zobrazí po analýze.', 16 * D, cv.height / 2); return; }
+  const R = S.res, T = R.T, n = T.length, L = 44 * D, Rr = 44 * D, Tp = 16 * D, B = 24 * D, W = cv.width - L - Rr, H = cv.height - Tp - B;
+  const t0 = T[0], t1 = T[n - 1], X = t => L + (t - t0) / ((t1 - t0) || 1) * W;
+  let vlo = 0, vhi = 0.5, ylo = Infinity, yhi = -Infinity;
+  for (let i = 0; i < n; i++) { vlo = Math.min(vlo, R.vy[i]); vhi = Math.max(vhi, R.vy[i]); ylo = Math.min(ylo, R.y[i]); yhi = Math.max(yhi, R.y[i]); }
+  if (yhi - ylo < 0.1) yhi = ylo + 0.1;
+  const VY = q => Tp + (1 - (q - vlo) / (vhi - vlo)) * H, YY = q => Tp + (1 - (q - ylo) / (yhi - ylo)) * H;
+  c.strokeStyle = 'rgba(128,128,128,.35)'; c.lineWidth = 1;
+  c.beginPath(); c.moveTo(L, VY(0)); c.lineTo(L + W, VY(0)); c.stroke();
+  c.fillStyle = '#d7261e'; c.textAlign = 'right';
+  [vlo, 0, vhi].forEach(q => c.fillText(fmt(q, 1), L - 6 * D, VY(q)));
+  c.fillStyle = '#1f5fbf'; c.textAlign = 'left';
+  [ylo, yhi].forEach(q => c.fillText(fmt(q, 2), L + W + 6 * D, YY(q)));
+  c.fillStyle = mute; c.textAlign = 'center';
+  const step = (t1 - t0) > 2.5 ? 1 : (t1 - t0) > 1 ? 0.5 : 0.2;
+  for (let t = 0; t <= t1 - t0 + 1e-6; t += step) c.fillText(fmt(t, 1) + ' s', X(t0 + t), cv.height - 10 * D);
+  const m = R.m, marks = [['štart', m.iStart], ['Vmax', m.iVmax], ['Ymax', m.iYmax], ['zachytenie', m.iCatch]].filter(x => x[1] != null);
+  c.setLineDash([3 * D, 4 * D]); c.strokeStyle = 'rgba(128,128,128,.6)';
+  marks.forEach(([nm, i], k) => { const x = X(T[i]); c.beginPath(); c.moveTo(x, Tp); c.lineTo(x, Tp + H); c.stroke(); c.fillStyle = mute; c.textAlign = 'left'; c.fillText(nm, x + 3 * D, Tp + 6 * D + (k % 2) * 13 * D); });
+  c.setLineDash([]);
+  const line = (arr, Y, colr) => { c.strokeStyle = colr; c.lineWidth = 2 * D; c.beginPath(); for (let i = 0; i < n; i++) i ? c.lineTo(X(T[i]), Y(arr[i])) : c.moveTo(X(T[i]), Y(arr[i])); c.stroke(); };
+  line(R.y, YY, '#1f5fbf'); line(R.vy, VY, '#d7261e');
+  if (m.iTrA != null && m.vloss > 0.02) { c.fillStyle = 'rgba(215,38,30,.15)'; c.fillRect(X(T[m.iTrA]), Tp, X(T[m.iTrB]) - X(T[m.iTrA]), H); }
+  const ct = v.currentTime; if (ct >= t0 && ct <= t1) { c.strokeStyle = ink; c.lineWidth = 1.5 * D; c.beginPath(); c.moveTo(X(ct), Tp); c.lineTo(X(ct), Tp + H); c.stroke(); }
+  cv.onpointerdown = e => { const rr = cv.getBoundingClientRect(), f = ((e.clientX - rr.left) * D - L) / W; if (f < 0 || f > 1) return; v.pause(); v.currentTime = t0 + f * (t1 - t0); };
+}
+window.addEventListener('resize', fit);
+setMode('idle'); metrics();
+}

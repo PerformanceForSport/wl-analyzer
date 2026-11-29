@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html lang="sk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Weightlifting Analyzer</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE: presný tréningový nástroj, pokojný, pre trénera
+   IDEA: súťažný pódiový ukazovateľ a farby kotúčov
+   PICTURE: samotné video s dráhou činky
+   COLOUR & TYPE: biela/čierna, modrá = pomaly, červená = rýchlo; Barlow Condensed čísla, Inter text
+   LAYOUT: video hore, ovládanie pod ním, graf, tabuľa metrík */
+:root{color-scheme:light;--bg:#f5f5f3;--card:#fff;--ink:#161616;--mute:#5b5b57;--line:#dcdcd6;--red:#d7261e;--blue:#1f5fbf;--yel:#f2c200;--on:#161616;--onink:#fff}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]){color-scheme:dark;--bg:#121212;--card:#1c1c1b;--ink:#f1f1ee;--mute:#a7a7a1;--line:#343431;--on:#f1f1ee;--onink:#121212}}
+:root[data-theme=dark]{color-scheme:dark;--bg:#121212;--card:#1c1c1b;--ink:#f1f1ee;--mute:#a7a7a1;--line:#343431;--on:#f1f1ee;--onink:#121212}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Inter,system-ui,-apple-system,sans-serif;overflow-x:clip;-webkit-text-size-adjust:100%}
+main{max-width:1100px;margin:0 auto;padding:14px max(3vw,12px) 40px}
+header{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;margin-bottom:10px}
+h1{font:700 30px/1.05 'Barlow Condensed',sans-serif;margin:0;letter-spacing:.2px}
+h1 b{color:var(--red)}
+.ver{color:var(--mute);font-size:13px}
+h2{font:600 22px/1.1 'Barlow Condensed',sans-serif;margin:22px 0 8px}
+button,select,.btn,input[type=number]{font:500 15px Inter,system-ui,sans-serif;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:10px;min-height:44px;padding:0 14px}
+input[type=number]{width:96px;font-size:16px}
+select{font-size:16px;padding-right:8px}
+button{cursor:pointer}
+button:disabled{opacity:.4;cursor:default}
+button.on,button.pri{background:var(--on);color:var(--onink);border-color:var(--on)}
+button:focus-visible,select:focus-visible,input:focus-visible,.btn:focus-within{outline:3px solid var(--blue);outline-offset:2px}
+.pick{display:grid;gap:18px;justify-items:start;background:var(--card);border:1px solid var(--line);border-radius:16px;padding:clamp(20px,4vw,40px)}
+.btn{display:inline-flex;align-items:center;gap:10px;font-size:18px;font-weight:600;background:var(--red);color:#fff;border:0;min-height:56px;padding:0 24px;cursor:pointer}
+.btn input{position:absolute;opacity:0;width:1px;height:1px}
+.pick ol{margin:0;padding-left:20px;color:var(--mute);max-width:62ch}
+.pick ol li{margin:4px 0}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0}
+.row label{display:inline-flex;align-items:center;gap:6px;font-size:14px;color:var(--mute)}
+#wrap{width:100%}
+#stage{position:relative;margin:0 auto;background:#000;border-radius:12px;overflow:hidden;max-width:100%}
+#stage video{display:block;width:100%;height:100%}
+#ov{position:absolute;inset:0;width:100%;height:100%}
+#hint{min-height:24px;margin:8px 0 0;font-size:15px;font-weight:500}
+.prog{height:4px;background:var(--line);border-radius:2px;overflow:hidden;margin-top:6px}
+.prog i{display:block;height:100%;width:0;background:var(--red)}
+.tr{display:grid;grid-template-columns:auto auto auto minmax(0,1fr) auto;gap:8px;align-items:center;margin-top:8px}
+.tr input[type=range]{width:100%;accent-color:var(--red);height:44px}
+#tm{font:600 18px 'Barlow Condensed',sans-serif;font-variant-numeric:tabular-nums;white-space:nowrap}
+.tbar{position:relative;height:14px;margin:6px 0 2px;background:var(--line);border-radius:7px;cursor:pointer;touch-action:none}
+.tbar i{position:absolute;top:0;bottom:0;left:0;width:100%;background:var(--red);opacity:.35;border-radius:7px}
+.tbar b{position:absolute;top:-3px;bottom:-3px;width:3px;margin-left:-1px;background:var(--ink);border-radius:2px}
+.lbl{font-weight:600;font-size:14px}
+.fig{position:relative;height:230px;background:var(--card);border:1px solid var(--line);border-radius:12px}
+.fig canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:pan-y}
+.mets{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px}
+.m{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 12px}
+.m .l{font-size:13px;color:var(--mute);line-height:1.3}
+.m .v{font:700 32px/1.1 'Barlow Condensed',sans-serif;font-variant-numeric:tabular-nums;white-space:nowrap}
+.m .v small{font:500 15px Inter,sans-serif;color:var(--mute);margin-left:3px}
+.m .r{font-size:12.5px;color:var(--mute);line-height:1.3}
+.warn{list-style:none;padding:0;margin:10px 0 0;display:grid;gap:6px}
+.warn li{background:var(--card);border:1px solid var(--line);border-left:4px solid var(--red);border-radius:8px;padding:8px 12px;cursor:pointer}
+.warn li.ok{border-left-color:#2b8a3e;cursor:default}
+.legend{display:flex;gap:14px;flex-wrap:wrap;font-size:13px;color:var(--mute);margin:6px 0}
+.legend i{display:inline-block;width:46px;height:8px;border-radius:4px;vertical-align:middle;margin-right:6px;background:linear-gradient(90deg,hsl(220 90% 50%),hsl(110 90% 45%),hsl(50 95% 50%),hsl(0 90% 50%))}
+textarea{width:100%;height:140px;font:13px ui-monospace,monospace;background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:8px}
+.note{font-size:13px;color:var(--mute);margin-top:24px}
+[hidden]{display:none!important}
+@media(max-width:600px){h1{font-size:26px}.tr{grid-template-columns:auto auto auto minmax(0,1fr)}.tr #tm{grid-column:1/-1}.m .v{font-size:28px}}
+</style>
+</head>
+<body>
+<main>
+<header><h1>Weightlifting <b>Analyzer</b></h1><span class="ver">v0.1.8 · dráha a rýchlosť činky · prototyp</span></header>
+
+<section id="pick" class="pick">
+  <label class="btn">Vybrať video<input id="file" type="file" accept="video/*"></label>
+  <ol>
+    <li>Nahraj zboku, telefón na statíve, kolmo na pohyb, vo výške bokov, aspoň 3–4 m od vzpierača.</li>
+    <li>V zábere celý vzpierač a celý bližší kotúč po celý čas. Čím viac fps, tým presnejšie.</li>
+    <li>Video zostáva v tvojom zariadení, nikam sa neodosiela.</li>
+  </ol>
+</section>
+
+<section id="app" hidden>
+  <div class="row">
+    <select id="kind" aria-label="Cvik">
+      <option value="trh">Trh (všetky verzie)</option>
+      <option value="prem">Prem (všetky verzie)</option>
+      <option value="vytah">Výťah</option>
+      <option value="nadhod">Nadhod / tlaky</option>
+      <option value="drep">Drep</option>
+      <option value="pozdvih">Pozdvih / mŕtvy ťah</option>
+    </select>
+    <select id="facing" aria-label="Smer vzpierača">
+      <option value="0" selected>Smer: automaticky</option>
+      <option value="1">Vzpierač pozerá doprava</option>
+      <option value="-1">Vzpierač pozerá doľava</option>
+    </select>
+    <label><input id="floor" type="checkbox" checked> Štart zo zeme</label>
+    <label>Kotúč <input id="plate" type="number" value="450" min="100" max="600" inputmode="numeric"> mm</label>
+  </div>
+  <div class="row">
+    <label>Činka <input id="barkg" type="number" min="1" max="500" step="0.5" inputmode="decimal" placeholder="kg"> kg</label>
+    <label>Vzpierač <input id="bodykg" type="number" min="20" max="250" step="0.1" inputmode="decimal" placeholder="nepovinné"> kg</label>
+    <label>Výška <input id="hcm" type="number" min="100" max="230" inputmode="numeric" placeholder="nepovinné"> cm</label>
+  </div>
+
+  <div id="wrap"><div id="stage"><video id="v" playsinline muted preload="auto"></video><canvas id="ov"></canvas></div></div>
+  <p id="hint" aria-live="polite"></p>
+  <div class="prog" id="prog" hidden><i></i></div>
+  <p id="diag" class="ver"></p>
+
+  <div class="tr">
+    <button id="prev" aria-label="Predošlá snímka">◀︎</button>
+    <button id="play" aria-label="Prehrať">▶︎</button>
+    <button id="next" aria-label="Ďalšia snímka">▶︎|</button>
+    <input id="seek" type="range" min="0" max="1" step="0.001" value="0" aria-label="Pozícia vo videu">
+    <span id="tm">0,000 s</span>
+  </div>
+  <div class="tbar" id="tbar" aria-label="Celé video a vybraný úsek"><i id="tsel"></i><b id="tpos"></b></div>
+  <div class="row">
+    <span class="lbl">Úsek</span>
+    <button id="tin">[ Začiatok tu</button>
+    <button id="tout">Koniec tu ]</button>
+    <button id="tclr">Celé video</button>
+    <span id="tlbl" class="ver"></span>
+  </div>
+
+  <div class="row">
+    <button id="calib">1. Nájsť kotúč</button>
+    <button id="nextc" hidden>Iný kotúč</button>
+    <button id="manual" data-m="calib1">Označiť ručne</button>
+    <button id="run" class="pri" disabled>2. Analyzovať</button>
+    <select id="arate" aria-label="Rýchlosť analýzy"><option value="0.25">analýza 0,25×</option><option value="0.5">analýza 0,5×</option><option value="1">analýza 1×</option></select>
+    <button id="stop" hidden>Zastaviť</button>
+    <select id="prate" aria-label="Rýchlosť prehrávania"><option value="1">prehrávanie 1×</option><option value="0.5">0,5×</option><option value="0.25" selected>0,25×</option><option value="0.1">0,1×</option></select>
+  </div>
+  <div class="row">
+    <button data-m="angle" id="angle">Uhol</button>
+    <button data-m="line" id="line">Čiara</button>
+    <button id="undo">Späť</button>
+    <button id="clr">Vymazať kresby</button>
+    <button data-m="fix" id="fix" disabled>Opraviť bod</button>
+    <button id="rerun" hidden>Sledovať odtiaľto</button>
+    <button id="newv">Iné video</button>
+  </div>
+
+  <h2>Graf</h2>
+  <div class="legend"><span><i></i>dráha: pomaly → rýchlo</span><span style="color:var(--red)">━ vertikálna rýchlosť (m/s)</span><span style="color:var(--blue)">━ výška činky (m)</span></div>
+  <div class="fig"><canvas id="ch" aria-label="Graf rýchlosti a výšky činky"></canvas></div>
+
+  <h2>Metriky</h2>
+  <div class="mets" id="mets"></div>
+  <ul class="warn" id="warn"></ul>
+
+  <h2>Dáta</h2>
+  <div class="row"><button id="copy">Kopírovať dáta (CSV)</button><span id="copied" class="ver"></span></div>
+  <textarea id="csv" hidden readonly></textarea>
+
+  <p class="note">Prototyp v0.1. Hodnoty sú orientačné. Presnosť závisí od záberu: kolmo zboku, ostrý kotúč, čo najviac fps. Referencie elity platia pre trh (Cunanan 2020, Nagao 2019). Dĺžky čiar sú v rovine kotúča, telo je od kamery ďalej, preto sú dĺžky na tele mierne podhodnotené.</p>
+</section>
+</main>
+<script>
+/*PROC*/
+/*MAIN*/
+</script>
+</body>
+</html>
