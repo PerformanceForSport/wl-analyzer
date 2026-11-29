@@ -262,7 +262,7 @@ async function getFF(status) {
   if (!window.FFmpegWASM) await loadScript(base + 'ffmpeg.js');
   const ff = new window.FFmpegWASM.FFmpeg();
   ff.on('log', ({ message }) => { if (/error|invalid/i.test(message)) log('fflog', { m: message.slice(0, 120) }); });
-  status('Pripravujem strihanie (prvýkrát sa sťahuje asi 31 MB, potom je v zariadení)…');
+  status('Pripravujem strihanie (prvýkrát sa sťahuje asi 10 MB, potom je v zariadení)…');
   await ff.load({ coreURL: base + 'ffmpeg-core.js', wasmURL: base + 'ffmpeg-core.wasm' });
   FF = ff; return ff;
 }
