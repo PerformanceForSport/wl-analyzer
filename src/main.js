@@ -8,7 +8,7 @@ const S = { tin: 0, tout: 0, loupe: null, W: 0, H: 0, k: 1, cal: null, track: []
 const fmt = P.fmt;
 
 /* ---------- diagnostický záznam (ukladá sa do databázy artefaktu, číta ho Claude) ---------- */
-const VER = '0.3.0';
+const VER = '0.3.1';
 const SID = new Date().toISOString().slice(0, 19).replace(/[-:T]/g, '') + '-' + Math.random().toString(36).slice(2, 6);
 const LOG = []; let logDirty = false, dbDoc = null, flushing = false;
 function log(ev, data) {
@@ -857,7 +857,7 @@ const DB = (() => {
 const SB_URL = 'https://njakrgkakaqcasxqizdo.supabase.co', SB_KEY = 'sb_publishable_8DcAUPRx4Og6vR4G1YR9Vw_hDQLf0Gt';
 const VMAX = 50 * 1048576; // limit súboru v bezplatnom Supabase
 const Cloud = (() => {
-  let sb = null, lib = null, user = null, busy = null, again = false, lastAt = 0, stat = '', synced = {};
+  let sb = null, lib = null, user = null, busy = null, again = false, lastAt = 0, stat = '', synced = {}, vErr = '';
   try { synced = JSON.parse(localStorage.getItem('wla-synced') || '{}'); } catch (_) {}
   const keep = () => { try { localStorage.setItem('wla-synced', JSON.stringify(synced)); } catch (_) {} };
   const dels = () => { try { return JSON.parse(localStorage.getItem('wla-del') || '{}'); } catch (_) { return {}; } };
@@ -899,21 +899,27 @@ const Cloud = (() => {
     const uid = user.id;
     let vpath = p.vpath || null;
     if (!vpath) { const o = rows.find(r => r.video_id === p.videoId && r.video_path && !r.deleted); if (o) vpath = o.video_path; }
+    const data = Object.assign({}, p); delete data.vpath;
+    // najprv analýza (aby bola v cloude aj keby video zlyhalo), potom video
+    say('Nahrávam analýzu: ' + p.name + '…');
+    const { error } = await sb.from('wl_analyses').upsert({ owner_id: uid, id: p.id, video_id: p.videoId, video_path: vpath, updated: p.updated, deleted: false, data }, { onConflict: 'owner_id,id' });
+    if (error) throw error;
+    synced[p.id] = p.updated;
     if (!vpath) {
       const b = await DB.get('videos', p.videoId);
       if (b && b.size <= VMAX) {
         const path = `${uid}/${p.videoId}.${ext(b, p)}`;
         say('Nahrávam video: ' + p.name + ' (' + fmt(b.size / 1048576, 1) + ' MB)…');
-        const { error } = await sb.storage.from('wl-videos').upload(path, b, { upsert: true, contentType: ctype(b, p) });
-        if (error) throw error;
-        vpath = path;
+        const up = await sb.storage.from('wl-videos').upload(path, b, { upsert: true, contentType: ctype(b, p) });
+        if (up.error) { vErr = msg(up.error) + ' [' + (up.error.statusCode || up.error.status || '') + ' ' + (up.error.message || '') + ']'; log('vidErr', { msg: vErr }); }
+        else {
+          const u2 = await sb.from('wl_analyses').update({ video_path: path }).eq('owner_id', uid).eq('id', p.id);
+          if (u2.error) throw u2.error;
+          vpath = path;
+        }
       }
     }
-    const data = Object.assign({}, p); delete data.vpath;
-    const { error } = await sb.from('wl_analyses').upsert({ owner_id: uid, id: p.id, video_id: p.videoId, video_path: vpath, updated: p.updated, deleted: false, data }, { onConflict: 'owner_id,id' });
-    if (error) throw error;
     if (vpath !== (p.vpath || null)) { const cur = await DB.get('projects', p.id); if (cur && cur.updated === p.updated) await DB.put('projects', Object.assign(cur, { vpath })); }
-    synced[p.id] = p.updated;
   }
   async function pushDel(id, r, rows) {
     const { error } = await sb.from('wl_analyses').update({ deleted: true, data: null, updated: Date.now() }).eq('owner_id', user.id).eq('id', id);
@@ -923,7 +929,7 @@ const Cloud = (() => {
   }
   async function run() {
     if (!user) return;
-    say('Synchronizujem…');
+    say('Synchronizujem…'); vErr = '';
     const { data: rows, error } = await sb.from('wl_analyses').select('id,video_id,video_path,updated,deleted');
     if (error) throw error;
     const R = new Map(rows.map(r => [r.id, r]));
@@ -932,10 +938,11 @@ const Cloud = (() => {
     for (const id of Object.keys(D)) { const r = R.get(id); if (r && !r.deleted && r.updated <= D[id]) await pushDel(id, r, rows); delete D[id]; setDels(D); }
     // 2) z tohto zariadenia do cloudu
     let all = await DB.all('projects'), up = 0, down = 0, gone = 0;
+    const C = new Set(rows.filter(r => !r.deleted).map(r => r.id));
     for (const p of all.slice()) {
       const r = R.get(p.id);
       if (r && r.deleted && r.updated >= p.updated) { await localDel(p, all); all = all.filter(q => q.id !== p.id); gone++; continue; }
-      if (!r || r.deleted || r.updated < p.updated) { await push(p, rows); up++; continue; }
+      if (!r || r.deleted || r.updated < p.updated) { await push(p, rows); up++; C.add(p.id); continue; }
       if (r.updated === p.updated) {
         synced[p.id] = p.updated;
         if (!r.video_path && !p.vpath) { const b = await DB.get('videos', p.videoId); if (b && b.size <= VMAX) { await push(p, rows); up++; } }
@@ -953,7 +960,7 @@ const Cloud = (() => {
     }
     keep(); lastAt = Date.now();
     const parts = [up && 'nahrané ' + up, down && 'stiahnuté ' + down, gone && 'vymazané ' + gone].filter(Boolean);
-    say('Synchronizované ' + new Date().toLocaleTimeString('sk-SK', { hour: '2-digit', minute: '2-digit' }) + (parts.length ? ' (' + parts.join(', ') + ')' : ''));
+    say('Synchronizované ' + new Date().toLocaleTimeString('sk-SK', { hour: '2-digit', minute: '2-digit' }) + ' · v tomto zariadení ' + (all.length + down) + ', v cloude ' + C.size + (parts.length ? ' (' + parts.join(', ') + ')' : '') + (vErr ? ' · video sa nenahralo: ' + vErr : ''));
     log('sync', { up, down, gone, rows: rows.length });
     if (up || down || gone) { projCount(); if (!$('projDlg').hidden) { S.plist = (await DB.all('projects')).sort((a, b) => b.updated - a.updated); renderList(); } }
     saveUI();
