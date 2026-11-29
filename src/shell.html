@@ -67,6 +67,23 @@ button:focus-visible,select:focus-visible,input:focus-visible,.btn:focus-within{
 textarea{width:100%;height:140px;font:13px ui-monospace,monospace;background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:8px}
 .note{font-size:13px;color:var(--mute);margin-top:24px}
 [hidden]{display:none!important}
+.hbtn{margin-left:auto;min-height:38px}
+#pickProj{min-height:48px;font-weight:600}
+.modal{position:fixed;inset:0;z-index:60;background:rgba(0,0,0,.45);display:grid;place-items:center;padding:12px}
+.sheet{background:var(--card);color:var(--ink);border-radius:16px;width:min(520px,100%);max-height:88vh;overflow:auto;padding:16px 18px;box-shadow:0 20px 60px rgba(0,0,0,.35)}
+.sheet.wide{width:min(760px,100%)}
+.sheet h3{font:600 22px/1.1 'Barlow Condensed',sans-serif;margin:0 0 10px;display:block}
+.fl{display:grid;gap:4px;font-size:14px;color:var(--mute);margin:8px 0}
+.fl input,#pSearch{font:16px Inter,system-ui,sans-serif;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:10px;min-height:44px;padding:0 12px;width:100%}
+.plist{list-style:none;padding:0;margin:12px 0;display:grid;gap:8px}
+.plist li{display:grid;grid-template-columns:64px minmax(0,1fr) auto;gap:12px;align-items:center;border:1px solid var(--line);border-radius:12px;padding:8px}
+.plist img,.plist .noimg{width:64px;height:80px;object-fit:cover;border-radius:8px;background:#000;display:block}
+.pi{display:grid;gap:2px;font-size:13px;color:var(--mute);min-width:0}
+.pi b{font-size:16px;color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pn{font-style:italic;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pb{display:grid;gap:6px}
+.danger{background:var(--red)!important;color:#fff!important;border-color:var(--red)!important}
+@media(max-width:600px){.plist li{grid-template-columns:56px minmax(0,1fr)}.pb{grid-column:1/-1;grid-auto-flow:column}.plist img,.plist .noimg{width:56px;height:70px}}
 /* rozloženie: telefón = jeden stĺpec v poradí podľa order; počítač = video vľavo, panel vpravo */
 .app{display:flex;flex-direction:column}
 .vcol,.mcol,.side{display:contents}
@@ -118,10 +135,11 @@ kbd{font:600 12px ui-monospace,monospace;border:1px solid var(--line);border-bot
 </head>
 <body>
 <main>
-<header><h1>Weightlifting <b>Analyzer</b></h1><span class="ver">v0.1.9 · dráha a rýchlosť činky · prototyp</span><span id="fname" class="fname"></span></header>
+<header><h1>Weightlifting <b>Analyzer</b></h1><span class="ver">v0.2.0 · dráha a rýchlosť činky · prototyp</span><span id="fname" class="fname"></span><button id="projBtn" class="hbtn">Moje analýzy</button></header>
 
 <section id="pick" class="pick">
   <label class="btn">Vybrať video<input id="file" type="file" accept="video/*"></label>
+  <button id="pickProj" hidden></button>
   <p class="desk ver">alebo video pretiahni myšou kamkoľvek do tohto okna</p>
   <ol>
     <li>Nahraj zboku, telefón na statíve, kolmo na pohyb, vo výške bokov, aspoň 3–4 m od vzpierača.</li>
@@ -163,6 +181,7 @@ kbd{font:600 12px ui-monospace,monospace;border:1px solid var(--line);border-bot
   <div id="p-res" class="panel">
     <h3>Výsledky</h3>
     <h2>Metriky</h2>
+    <div class="row"><button id="save" class="pri" disabled title="Uložiť analýzu (Cmd/Ctrl+S)">Uložiť analýzu</button><span id="savedAs" class="ver"></span></div>
     <ul class="warn" id="warn"></ul>
     <div class="mets" id="mets"></div>
   </div>
@@ -242,6 +261,20 @@ kbd{font:600 12px ui-monospace,monospace;border:1px solid var(--line);border-bot
  </aside>
 </section>
 <div id="drop" class="drop" hidden>Pusti video sem</div>
+<div id="saveDlg" class="modal" hidden><div class="sheet" role="dialog" aria-label="Uložiť analýzu">
+  <h3>Uložiť analýzu</h3>
+  <label class="fl">Klient<input id="sClient" type="text" autocomplete="off" placeholder="meno klienta"></label>
+  <label class="fl">Názov<input id="sName" type="text" autocomplete="off"></label>
+  <label class="fl">Poznámka<input id="sNote" type="text" autocomplete="off" placeholder="napr. pocitovo ľahké, skoro skrčené ruky"></label>
+  <p class="ver">Uloží sa video, úsek, kalibrácia, dráha, kresby, nastavenia aj výsledky – len v tomto zariadení.</p>
+  <div class="row"><button id="sOk" class="pri">Uložiť</button><button id="sNew" hidden>Uložiť ako novú</button><button id="sCancel">Zrušiť</button><span id="sMsg" class="ver"></span></div>
+</div></div>
+<div id="projDlg" class="modal" hidden><div class="sheet wide" role="dialog" aria-label="Moje analýzy">
+  <div class="row"><h3 style="margin:0;flex:1">Moje analýzy</h3><button id="pClose">Zavrieť</button></div>
+  <input id="pSearch" type="search" placeholder="Hľadať klienta, názov alebo poznámku" autocomplete="off">
+  <ul id="pList" class="plist"></ul>
+  <p id="pStore" class="ver"></p>
+</div></div>
 </main>
 <script>
 /*PROC*/

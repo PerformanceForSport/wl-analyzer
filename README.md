@@ -34,4 +34,6 @@ tests/           – test výpočtov + generátory umelých videí so známou dr
 ```
 Po zmene v `src/` spusti `./build.sh` a nahraj zmeny; GitHub Pages zverejní novú verziu do minúty.
 
-Stav: prototyp v0.1 – pozri špecifikáciu v projekte Trénerská aplikácia.
+Uložené analýzy: tlačidlo **Uložiť analýzu** (Cmd/Ctrl+S) a **Moje analýzy** – ukladajú sa len v danom zariadení (IndexedDB), spolu s videom.
+
+Stav: prototyp v0.2 – pozri špecifikáciu v projekte Trénerská aplikácia.

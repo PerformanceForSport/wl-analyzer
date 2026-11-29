@@ -8,7 +8,7 @@ const S = { tin: 0, tout: 0, loupe: null, W: 0, H: 0, k: 1, cal: null, track: []
 const fmt = P.fmt;
 
 /* ---------- diagnostický záznam (ukladá sa do databázy artefaktu, číta ho Claude) ---------- */
-const VER = '0.1.9';
+const VER = '0.2.0';
 const SID = new Date().toISOString().slice(0, 19).replace(/[-:T]/g, '') + '-' + Math.random().toString(36).slice(2, 6);
 const LOG = []; let logDirty = false, dbDoc = null, flushing = false;
 function log(ev, data) {
@@ -68,6 +68,7 @@ function ui() {
   $('rerun').hidden = S.mode !== 'fix' || S.busy;
   $('calib').disabled = S.busy; $('nextc').hidden = !(S.cands && S.cands.length > 1) || S.busy || S.mode !== 'ready'; $('manual').disabled = S.busy;
   $('prog').hidden = !S.busy;
+  if ($('save')) saveUI();
   if (S.W) trimUI();
 }
 
@@ -76,9 +77,12 @@ $('file').addEventListener('change', e => {
   const f = e.target.files && e.target.files[0]; if (!f) { log('file', { none: 1 }); return; }
   loadFile(f);
 });
-function loadFile(f) {
-  log('file', { type: f.type, mb: f.size / 1048576, name: f.name.slice(-30) });
-  $('fname').textContent = f.name;
+function loadFile(f, proj) {
+  log('file', { type: f.type, mb: f.size / 1048576, name: (f.name || '').slice(-30), proj: proj ? proj.id : undefined });
+  if (S.busy) { S.stop = true; if (S.fin) S.fin(); }
+  S.file = f; S.pending = proj || null; S.projId = null; S.proj = null; S.videoId = proj ? proj.videoId : newId('v'); S.videoStored = !!proj;
+  $('fname').textContent = proj ? proj.name + (proj.client ? ' · ' + proj.client : '') : (f.name || '');
+  saveUI();
   if (S.url) URL.revokeObjectURL(S.url);
   S.url = URL.createObjectURL(f);
   Object.assign(S, { cal: null, track: [], res: null, draw: [], tmp: [] });
@@ -136,9 +140,10 @@ v.addEventListener('loadeddata', () => {
   $('diag').textContent = `${S.W}×${S.H} · ${fmt(v.duration, 1)} s · snímky: ${RVFC ? 'rVFC' : 'krokovanie'} · čítanie pixelov: ${px} · záznam ${SID}`;
   log('diag', { W: S.W, H: S.H, dur: v.duration, rvfc: RVFC ? 1 : 0, px });
   if (S.pxBlocked) $('hint').textContent = 'Prehliadač nedovolí čítať obraz videa, analýza nepôjde. Pošli mi riadok nižšie.';
+  else if (S.pending) restoreProject(S.pending);
   else seekTo(S.tin + 0.001).then(() => autoDetect('load'));
 });
-$('newv').addEventListener('click', () => { v.pause(); $('file').value = ''; $('app').hidden = true; $('pick').hidden = false; });
+$('newv').addEventListener('click', () => { v.pause(); $('file').value = ''; $('fname').textContent = ''; projCount(); $('app').hidden = true; $('pick').hidden = false; });
 v.addEventListener('loadedmetadata', () => {
   S.W = v.videoWidth; S.H = v.videoHeight;
   S.k = Math.min(1, 640 / Math.max(S.W, S.H));
@@ -496,6 +501,7 @@ function compute() {
   log('compute', { n: tr.length, cal: !!S.cal });
   S.res = P.analyze(tr, { r: calR(), cx: S.cal.cx, cy: S.cal.cy, dir: +$('facing').value, plateMm: +$('plate').value || 450, fromFloor: $('floor').checked, cutoff: 12, kind: KIND[$('kind').value], barKg: +$('barkg').value || 0, bodyKg: +$('bodykg').value || 0, heightCm: +$('hcm').value || 0 });
   if (S.res) log('res', { kg: +$('barkg').value || 0, pmax: S.res.m.pmax, vmax: S.res.m.vmax, ymax: S.res.m.ymax, fs: S.res.m.fs, drop: S.res.m.drop, warn: S.res.warn.length });
+  if (S.proj && S.res) S.dirty = true;
   metrics(); chart(); draw();
 }
 $('kind').addEventListener('change', () => { const k = KIND[$('kind').value]; $('floor').checked = !(k === 'C' || k === 'D'); compute(); });
@@ -696,5 +702,154 @@ function chart() {
   cv.onpointerdown = e => { const rr = cv.getBoundingClientRect(), f = ((e.clientX - rr.left) * D - L) / W; if (f < 0 || f > 1) return; v.pause(); v.currentTime = t0 + f * (t1 - t0); };
 }
 window.addEventListener('resize', fit);
+/* ---------- uložené analýzy (v tomto zariadení: IndexedDB, video a dáta zvlášť) ---------- */
+const newId = p => p + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+const esc = t => String(t == null ? '' : t).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+const DB = (() => {
+  let p = null;
+  const open = () => p || (p = new Promise((res, rej) => {
+    try {
+      const r = indexedDB.open('wla', 1);
+      r.onupgradeneeded = () => { const d = r.result; d.createObjectStore('projects', { keyPath: 'id' }); d.createObjectStore('videos'); };
+      r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); r.onblocked = () => rej(new Error('blocked'));
+    } catch (e) { rej(e); }
+  }));
+  const tx = async (store, mode, fn) => {
+    const d = await open();
+    return new Promise((res, rej) => {
+      const t = d.transaction(store, mode), rq = fn(t.objectStore(store)); let out;
+      if (rq) rq.onsuccess = () => { out = rq.result; };
+      t.oncomplete = () => res(out); t.onerror = () => rej(t.error); t.onabort = () => rej(t.error || new Error('abort'));
+    });
+  };
+  return {
+    put: (st, val, key) => tx(st, 'readwrite', o => key === undefined ? o.put(val) : o.put(val, key)),
+    get: (st, key) => tx(st, 'readonly', o => o.get(key)),
+    all: st => tx(st, 'readonly', o => o.getAll()),
+    del: (st, key) => tx(st, 'readwrite', o => o.delete(key))
+  };
+})();
+const KIND_NAME = { trh: 'Trh', prem: 'Prem', vytah: 'Výťah', nadhod: 'Nadhod', drep: 'Drep', pozdvih: 'Pozdvih' };
+const SETTINGS = ['kind', 'facing', 'floor', 'plate', 'barkg', 'bodykg', 'hcm', 'arate', 'prate'];
+const getSet = () => Object.fromEntries(SETTINGS.map(id => [id, $(id).type === 'checkbox' ? $(id).checked : $(id).value]));
+const setSet = o => { for (const id of SETTINGS) if (o && id in o) { if ($(id).type === 'checkbox') $(id).checked = !!o[id]; else $(id).value = o[id]; } };
+const fdate = t => new Date(t).toLocaleDateString('sk-SK', { day: 'numeric', month: 'numeric', year: 'numeric' });
+function saveUI() {
+  $('save').disabled = !S.res || S.busy;
+  $('savedAs').textContent = S.proj ? 'Uložené: ' + S.proj.name + (S.dirty ? ' · neuložené zmeny' : '') : '';
+}
+function thumb() {
+  const c = document.createElement('canvas'), w = 160, h = Math.round(160 * S.H / S.W);
+  c.width = w; c.height = Math.min(h, 284);
+  const x = c.getContext('2d');
+  try { x.drawImage(v, 0, 0, w, h); x.drawImage(ov, 0, 0, w, h); return c.toDataURL('image/jpeg', 0.7); } catch (_) { return ''; }
+}
+function openSave() {
+  if (!S.res) return;
+  const m = S.res.m, kg = $('barkg').value, p = S.proj;
+  $('sName').value = p ? p.name : `${KIND_NAME[$('kind').value] || 'Analýza'}${kg ? ' ' + kg + ' kg' : ''} · ${fdate(Date.now())}`;
+  $('sClient').value = p ? p.client || '' : (localStorage.getItem('wla-lastClient') || '');
+  $('sNote').value = p ? p.note || '' : '';
+  $('sNew').hidden = !p; $('sMsg').textContent = '';
+  $('saveDlg').hidden = false; $('sName').focus();
+  log('saveDlg', { proj: !!p });
+}
+async function doSave(asNew) {
+  const name = $('sName').value.trim() || 'Analýza', client = $('sClient').value.trim(), note = $('sNote').value.trim();
+  const m = S.res.m, old = asNew ? null : S.proj;
+  const proj = {
+    id: old ? old.id : newId('p'), videoId: S.videoId, name, client, note,
+    created: old ? old.created : Date.now(), updated: Date.now(), ver: VER,
+    set: getSet(), tin: S.tin, tout: S.tout, cal: S.cal, track: S.track, draw: S.draw,
+    file: { name: S.file && S.file.name || '', size: S.file && S.file.size || 0, type: S.file && S.file.type || '' },
+    W: S.W, H: S.H, dur: v.duration, thumb: thumb(),
+    sum: { kind: $('kind').value, kg: +$('barkg').value || 0, vmax: m.vmax, ymax: m.ymax, drop: m.drop, pmax: m.pmax, fs: m.fs, warn: S.res.warn.length }
+  };
+  $('sMsg').textContent = 'Ukladám…';
+  try {
+    if (!S.videoStored) { await DB.put('videos', S.file, S.videoId); S.videoStored = true; }
+    await DB.put('projects', proj);
+    try { localStorage.setItem('wla-lastClient', client); } catch (_) {}
+    if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+    S.proj = proj; S.projId = proj.id; S.dirty = false;
+    $('fname').textContent = name + (client ? ' · ' + client : '');
+    $('saveDlg').hidden = true; saveUI(); projCount();
+    $('hint').textContent = 'Analýza uložená: ' + name + '. Nájdeš ju v Moje analýzy.';
+    log('saved', { id: proj.id, asNew: !!asNew, pts: S.track.length });
+  } catch (e) {
+    log('saveErr', { msg: String(e && e.message || e) });
+    $('sMsg').textContent = 'Uloženie zlyhalo (' + (e && e.name || 'chyba') + '). ' + (/Quota/i.test(e && e.name || '') ? 'Málo miesta – vymaž staršie analýzy.' : 'Ukladanie funguje v aplikácii z plochy alebo na adrese performanceforsport.github.io/wl-analyzer.');
+  }
+}
+async function projCount() {
+  try { const n = (await DB.all('projects')).length; $('projBtn').textContent = 'Moje analýzy' + (n ? ' (' + n + ')' : ''); $('pickProj').textContent = n ? `Otvoriť uloženú analýzu (${n})` : ''; $('pickProj').hidden = !n; }
+  catch (_) { $('projBtn').textContent = 'Moje analýzy'; }
+}
+async function openList() {
+  $('projDlg').hidden = false; $('pList').innerHTML = '<p class="ver">Načítavam…</p>';
+  let list = [];
+  try { list = await DB.all('projects'); }
+  catch (e) { $('pList').innerHTML = '<p>Ukladanie tu nie je dostupné. Otvor aplikáciu z ikony na ploche alebo na adrese performanceforsport.github.io/wl-analyzer.</p>'; return; }
+  try { const est = await navigator.storage.estimate(); $('pStore').textContent = `Zaberá ${fmt(est.usage / 1048576, 0)} MB z ${fmt(est.quota / 1073741824, 1)} GB dostupných v tomto zariadení.`; } catch (_) { $('pStore').textContent = ''; }
+  S.plist = list.sort((a, b) => b.updated - a.updated); renderList();
+}
+function renderList() {
+  const q = ($('pSearch').value || '').trim().toLowerCase();
+  const L = (S.plist || []).filter(p => !q || (p.name + ' ' + (p.client || '') + ' ' + (p.note || '')).toLowerCase().includes(q));
+  if (!L.length) { $('pList').innerHTML = `<p class="ver">${S.plist && S.plist.length ? 'Nič sa nenašlo.' : 'Zatiaľ žiadne uložené analýzy. Po analýze stlač Uložiť analýzu.'}</p>`; return; }
+  $('pList').innerHTML = L.map(p => {
+    const u = p.sum || {};
+    const met = [u.vmax != null ? fmt(u.vmax) + ' m/s' : '', u.ymax != null ? fmt(u.ymax) + ' m' : '', u.drop != null ? 'pokles ' + fmt(u.drop * 100, 1) + ' cm' : '', u.pmax != null ? fmt(u.pmax, 0) + ' W' : ''].filter(Boolean).join(' · ');
+    return `<li data-id="${esc(p.id)}">${p.thumb ? `<img src="${esc(p.thumb)}" alt="">` : '<span class="noimg"></span>'}
+      <div class="pi"><b>${esc(p.name)}</b><span>${esc(p.client || 'bez klienta')} · ${esc(fdate(p.updated))}</span><span>${esc(met)}</span>${p.note ? `<span class="pn">${esc(p.note)}</span>` : ''}</div>
+      <div class="pb"><button data-a="open">Otvoriť</button><button data-a="del">Vymazať</button></div></li>`;
+  }).join('');
+}
+async function openProject(id) {
+  try {
+    const p = await DB.get('projects', id); if (!p) return;
+    const blob = await DB.get('videos', p.videoId);
+    if (!blob) { $('pList').insertAdjacentHTML('afterbegin', '<p>Video k tejto analýze sa nenašlo.</p>'); return; }
+    $('projDlg').hidden = true;
+    setSet(p.set);
+    loadFile(blob, p);
+  } catch (e) { log('openErr', { msg: String(e && e.message || e) }); }
+}
+function restoreProject(p) {
+  S.pending = null;
+  S.tin = p.tin || 0; S.tout = p.tout || v.duration; trimUI();
+  S.cal = p.cal; S.track = p.track || []; S.draw = p.draw || []; S.cands = [];
+  S.proj = p; S.projId = p.id; S.dirty = false; S.videoStored = true;
+  compute(); S.dirty = false; setMode(S.track.length ? 'view' : 'ready');
+  $('hint').textContent = `Otvorená analýza: ${p.name}${p.client ? ' · ' + p.client : ''} (${fdate(p.updated)}).`;
+  seekTo((p.cal && p.cal.t || S.tin) + 0.0005).then(refresh);
+  saveUI(); log('opened', { id: p.id, pts: S.track.length });
+}
+async function delProject(id, li) {
+  const b = li.querySelector('[data-a="del"]');
+  if (b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = 'Naozaj vymazať?'; b.classList.add('danger'); setTimeout(() => { if (b.isConnected) { b.dataset.sure = ''; b.textContent = 'Vymazať'; b.classList.remove('danger'); } }, 4000); return; }
+  try {
+    const p = await DB.get('projects', id); await DB.del('projects', id);
+    const rest = (await DB.all('projects')).filter(q => q.videoId === p.videoId);
+    if (!rest.length) await DB.del('videos', p.videoId);
+    if (S.projId === id) { S.proj = null; S.projId = null; S.videoStored = !!rest.length; saveUI(); }
+    S.plist = S.plist.filter(q => q.id !== id); renderList(); projCount(); log('deleted', { id });
+  } catch (e) { log('delErr', { msg: String(e && e.message || e) }); }
+}
+$('save').addEventListener('click', openSave);
+$('sOk').addEventListener('click', () => doSave(false));
+$('sNew').addEventListener('click', () => doSave(true));
+$('sCancel').addEventListener('click', () => { $('saveDlg').hidden = true; });
+$('saveDlg').addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.tagName === 'INPUT') { e.preventDefault(); doSave(false); } if (e.key === 'Escape') $('saveDlg').hidden = true; });
+$('projBtn').addEventListener('click', openList);
+$('pickProj').addEventListener('click', openList);
+$('pClose').addEventListener('click', () => { $('projDlg').hidden = true; });
+$('pSearch').addEventListener('input', renderList);
+$('pList').addEventListener('click', e => { const b = e.target.closest('button[data-a]'), li = e.target.closest('li[data-id]'); if (!b || !li) return; if (b.dataset.a === 'open') openProject(li.dataset.id); else delProject(li.dataset.id, li); });
+document.addEventListener('keydown', e => { if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's' && !$('app').hidden) { e.preventDefault(); if (!$('save').disabled) openSave(); } if (e.key === 'Escape') { $('projDlg').hidden = true; } });
+// zmena po uložení = neuložené zmeny
+['kind', 'facing', 'floor', 'plate', 'barkg', 'bodykg', 'hcm'].forEach(id => $(id).addEventListener('change', () => { if (S.proj) { S.dirty = true; saveUI(); } }));
+projCount();
+
 setMode('idle'); metrics();
 }
