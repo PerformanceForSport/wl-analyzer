@@ -8,7 +8,7 @@ const S = { tin: 0, tout: 0, loupe: null, W: 0, H: 0, k: 1, cal: null, track: []
 const fmt = P.fmt;
 
 /* ---------- diagnostický záznam (ukladá sa do databázy artefaktu, číta ho Claude) ---------- */
-const VER = '0.5.1';
+const VER = '0.5.2';
 const SID = new Date().toISOString().slice(0, 19).replace(/[-:T]/g, '') + '-' + Math.random().toString(36).slice(2, 6);
 const LOG = []; let logDirty = false, dbDoc = null, flushing = false;
 function log(ev, data) {
@@ -259,9 +259,10 @@ $('tclr').addEventListener('click', () => { S.tin = 0; S.tout = v.duration; trim
 /* ---------- skutočný strih videa (ffmpeg.wasm v zariadení, bez prepočtu obrazu) ---------- */
 let FF = null;
 // malý šedý náhľad snímky na porovnanie (presný začiatok po strihu)
-function grabThumb() {
-  const w = 48, h = Math.max(8, Math.round(48 * S.H / S.W)), c = grabThumb.c || (grabThumb.c = document.createElement('canvas')), x = c.getContext('2d', { willReadFrequently: true });
-  c.width = w; c.height = h; x.drawImage(v, 0, 0, w, h);
+function grabThumb(ve) {
+  ve = ve || v;
+  const w = 48, h = Math.max(8, Math.round(48 * (ve.videoHeight || S.H) / (ve.videoWidth || S.W))), c = grabThumb.c || (grabThumb.c = document.createElement('canvas')), x = c.getContext('2d', { willReadFrequently: true });
+  c.width = w; c.height = h; x.drawImage(ve, 0, 0, w, h);
   const d = x.getImageData(0, 0, w, h).data, g = new Float32Array(w * h);
   for (let i = 0, j = 0; i < g.length; i++, j += 4) g[i] = d[j] + d[j + 1] + d[j + 2];
   return g;
@@ -291,6 +292,18 @@ async function getFF(status) {
   await ff.load({ coreURL: base + 'ffmpeg-core.js', wasmURL: base + 'ffmpeg-core.wasm' });
   FF = ff; return ff;
 }
+// vystrihne úsek bez prekódovania (rýchlo, bez straty kvality); začiatok padne na kľúčovú snímku pred tin
+async function ffCut(ff, file, tin, tout) {
+  const ext = (/\.(mov|mp4|m4v)$/i.exec(file.name || '') || [, 'mov'])[1].toLowerCase(), inN = 'in.' + ext, outN = 'out.' + ext;
+  await ff.writeFile(inN, new Uint8Array(await file.arrayBuffer()));
+  const rc = await ff.exec(['-ss', tin.toFixed(3), '-to', tout.toFixed(3), '-i', inN, '-map', '0:v:0', '-an', '-c', 'copy', '-avoid_negative_ts', 'make_zero', '-movflags', '+faststart', outN]);
+  if (rc !== 0) throw new Error('ffmpeg ' + rc);
+  const data = await ff.readFile(outN);
+  try { await ff.deleteFile(inN); await ff.deleteFile(outN); } catch (_) {}
+  if (!data || data.length < 1000) throw new Error('prázdny výsledok');
+  const base = (file.name || 'video').replace(/\.[^.]+$/, '');
+  return new File([data], `${base}_strih_${fmt(tin, 1)}-${fmt(tout, 1)}s.${ext}`, { type: file.type || (ext === 'mov' ? 'video/quicktime' : 'video/mp4') });
+}
 async function doCut() {
   const d = v.duration, full = S.tin <= 0.05 && S.tout >= d - 0.05;
   const want = S.tout - S.tin;
@@ -304,15 +317,7 @@ async function doCut() {
     await seekTo(S.tin + 0.001); S.refThumb = grabThumb();
     const ff = await getFF(status);
     status('Strihám video…');
-    const ext = (/\.(mov|mp4|m4v)$/i.exec(S.file.name || '') || [, 'mov'])[1].toLowerCase(), inN = 'in.' + ext, outN = 'out.' + ext;
-    await ff.writeFile(inN, new Uint8Array(await S.file.arrayBuffer()));
-    const rc = await ff.exec(['-ss', S.tin.toFixed(3), '-to', S.tout.toFixed(3), '-i', inN, '-map', '0:v:0', '-an', '-c', 'copy', '-avoid_negative_ts', 'make_zero', '-movflags', '+faststart', outN]);
-    if (rc !== 0) throw new Error('ffmpeg ' + rc);
-    const data = await ff.readFile(outN);
-    try { await ff.deleteFile(inN); await ff.deleteFile(outN); } catch (_) {}
-    if (!data || data.length < 1000) throw new Error('prázdny výsledok');
-    const base = (S.file.name || 'video').replace(/\.[^.]+$/, '');
-    const clip = new File([data], `${base}_strih_${fmt(S.tin, 1)}-${fmt(S.tout, 1)}s.${ext}`, { type: S.file.type || (ext === 'mov' ? 'video/quicktime' : 'video/mp4') });
+    const clip = await ffCut(ff, S.file, S.tin, S.tout);
     if (gen !== S.gen) { log('cut', { aborted: 1 }); return; }
     log('cut', { ms: performance.now() - a, inMB: S.file.size / 1048576, outMB: clip.size / 1048576, want });
     S.orig = { file: S.file, tin: S.tin, tout: S.tout };
@@ -1523,7 +1528,7 @@ projCount(); Cloud.init();
 /* ---------- dve videá vedľa seba: spoločné prehrávanie, krokovanie a zarovnanie ---------- */
 const Duo = (() => {
   const STEP = 1 / 60;
-  const sides = ['dA', 'dB'].map(id => { const el = $(id); return { el, v: el.querySelector('video'), cv: el.querySelector('canvas'), lab: el.querySelector('.dlab'), url: null, off: 0, a: null, name: '' }; });
+  const sides = ['dA', 'dB'].map(id => { const el = $(id); return { el, v: el.querySelector('video'), cv: el.querySelector('canvas'), lab: el.querySelector('.dlab'), url: null, off: 0, a: null, name: '', file: null, tin: null, tout: null, busy: false }; });
   let tau = 0, playing = false, raf = 0;
   const ready = () => sides.filter(d => d.v.src && d.v.readyState >= 1);
   const range = () => { const R = ready(); if (!R.length) return [0, 1]; return [Math.min(...R.map(d => -d.off)), Math.max(...R.map(d => d.v.duration - d.off))]; };
@@ -1534,7 +1539,7 @@ const Duo = (() => {
     const tm = fmt(tau, 3) + ' s', pl = playing ? '❚❚' : '▶︎';
     if ($('dTm').textContent !== tm) $('dTm').textContent = tm;
     if ($('dPlay').textContent !== pl) $('dPlay').textContent = pl;
-    sides.forEach(drawSide);
+    sides.forEach(d => { drawSide(d); const p = d.el.querySelector('.dpos'); if (d.v.duration) { p.max = d.v.duration; p.value = d.v.currentTime; } });
   }
   function fitCv(d) { const r = d.v.getBoundingClientRect(), D = dpr(); const w = Math.round(r.width * D), h = Math.round(r.height * D); if (d.cv.width !== w || d.cv.height !== h) { d.cv.width = w; d.cv.height = h; } }
   function drawSide(d) {
@@ -1571,8 +1576,10 @@ const Duo = (() => {
   function step(dir) { if (playing) stop(); const [a, b] = range(); seekAll(Math.max(a, Math.min(b, tau + dir * STEP))); }
   function nudge(i, dir) { if (playing) stop(); const d = sides[i]; if (!d.v.src) return; d.off = clampV(d, d.off + dir * STEP) ; d.v.currentTime = clampV(d, d.off + tau); ui(); }
   function sync() { if (playing) stop(); for (const d of ready()) d.off = d.v.currentTime; tau = 0; ui(); log('duoSync', {}); $('dHint').textContent = 'Zarovnané: obe videá teraz začínajú v rovnakom momente.'; }
-  function setVideo(i, blob, a, name) {
+  function setVideo(i, blob, a, name, after) {
     const d = sides[i];
+    d.file = blob; d.tin = d.tout = null;
+    d.el.querySelector('[data-a="trim"]').hidden = !!a;
     if (d.url) URL.revokeObjectURL(d.url);
     d.url = URL.createObjectURL(blob); d.a = a; d.name = name || blob.name || '';
     d.el.querySelector('.dst').classList.add('has');
@@ -1580,10 +1587,49 @@ const Duo = (() => {
     d.v.onloadedmetadata = () => {
       // analýza: zarovnať na odlep činky; inak začiatok videa (alebo začiatok strihu)
       d.off = a ? a.res.T[a.res.m.iStart] : 0;
-      label(i); seekAll(0);
+      label(i); seekAll(0); trimLabel(i);
+      if (after) after();
       if (sides.every(x => x.v.src) && /^Vyber|^Vpravo/.test($('dHint').textContent)) $('dHint').textContent = sides.every(x => x.a) ? 'Obe analýzy sú zarovnané na odlep činky.' : 'Posuň video bez analýzy na odlep činky (◀︎ ▶︎ pod ním) a stlač Zarovnať.';
     };
     d.v.onseeked = () => drawSide(d);
+  }
+  const seekV = (ve, t) => new Promise(res => { let done = false; const end = () => { if (done) return; done = true; ve.removeEventListener('seeked', end); res(); }; ve.addEventListener('seeked', end); setTimeout(end, 1500); ve.currentTime = t; });
+  function showTrim(i, on) { const d = sides[i]; d.el.querySelector('.dtrim').hidden = !on; if (on) trimLabel(i); }
+  function trimLabel(i) {
+    const d = sides[i], el = d.el.querySelector('.dtl'); if (!d.v.duration) return;
+    const a = d.tin != null ? d.tin : 0, b = d.tout != null ? d.tout : d.v.duration;
+    el.textContent = d.tin == null && d.tout == null ? 'Posuvníkom nájdi začiatok a koniec, potom Strihať.' : `Úsek ${fmt(a, 2)}–${fmt(b, 2)} s (${fmt(b - a, 2)} s)`;
+  }
+  async function cut(i) {
+    const d = sides[i]; if (!d.file || d.busy) return;
+    const tin = d.tin != null ? d.tin : 0, tout = d.tout != null ? d.tout : d.v.duration;
+    if (tout - tin < 0.2) { d.el.querySelector('.dtl').textContent = 'Koniec musí byť aspoň 0,2 s za začiatkom.'; return; }
+    if (tin <= 0.05 && tout >= d.v.duration - 0.05) { showTrim(i, false); return; }
+    if (playing) stop();
+    const btns = [...d.el.querySelectorAll('.dtrim button, .dctl button')]; btns.forEach(b => b.disabled = true); d.busy = true;
+    const side = i ? 'pravé' : 'ľavé', status = t => { $('dHint').textContent = t; }, want = tout - tin, name = d.name;
+    try {
+      if (d.file.size > 600 * 1048576) throw new Error('video je príliš veľké na strih v zariadení');
+      await seekV(d.v, tin + 0.001); const ref = grabThumb(d.v);
+      const ff = await getFF(status);
+      status('Strihám ' + side + ' video…');
+      const clip = await ffCut(ff, d.file, tin, tout);
+      await new Promise(res => setVideo(i, clip, null, name + ' (strih)', res));
+      // začiatok strihu je na kľúčovej snímke pred zvoleným začiatkom: nájdi presnú snímku
+      const est = Math.max(0, d.v.duration - want); let best = est, bs = Infinity;
+      for (let k = -14; k <= 3; k++) {
+        const t = est + k / 60; if (t < 0 || t > d.v.duration - 0.02) continue;
+        await seekV(d.v, t); const g = grabThumb(d.v); if (g.length !== ref.length) break;
+        let sad = 0; for (let j = 0; j < g.length; j++) sad += Math.abs(g[j] - ref[j]);
+        if (sad < bs) { bs = sad; best = t; }
+      }
+      d.off = best; seekAll(0); showTrim(i, false);
+      status(`Vystrihnuté ${side} video: ${fmt(want, 2)} s (${fmt(clip.size / 1048576, 1)} MB). ` + (sides.every(x => x.v.src) ? 'Posuň videá na odlep (◀︎ ▶︎) a stlač Zarovnať.' : ''));
+      log('duoCut', { i, want, mb: clip.size / 1048576 });
+    } catch (e) {
+      log('duoCutErr', { msg: String(e && e.message || e) });
+      status(/^script/.test(e && e.message || '') ? 'Strih je dostupný v aplikácii na performanceforsport.github.io/wl-analyzer.' : 'Video sa nepodarilo vystrihnúť (' + (e && e.message || 'chyba') + ').');
+    } finally { d.busy = false; btns.forEach(b => b.disabled = false); }
   }
   function label(i) {
     const d = sides[i], a = d.a;
@@ -1599,17 +1645,17 @@ const Duo = (() => {
       v.pause();
       const a = S.res ? { track: S.track.slice().sort((x, y) => x.t - y.t), res: S.res, bres: S.bres } : null;
       setVideo(0, S.file, a, S.proj ? S.proj.name + (S.proj.client ? ' · ' + S.proj.client : '') : (S.file.name || 'Aktuálna analýza'));
-      $('dHint').textContent = 'Vpravo vyber ďalšie video (Video…) alebo uloženú analýzu (Uložená…).';
+      $('dHint').textContent = 'Vpravo vyber ďalšie video (Video) alebo uloženú analýzu (Analýza).';
       log('duo', { fromApp: 1 }); window.scrollTo(0, 0); return;
     }
     const fs = [...(files || [])].filter(f => /^video\//.test(f.type) || /\.(mov|mp4|m4v|webm)$/i.test(f.name));
-    fs.slice(0, 2).forEach((f, i) => setVideo(i, f, null, f.name));
-    $('dHint').textContent = fs.length >= 2 ? 'Posuň každé video na odlep činky (◀︎ ▶︎ pod videom) a stlač Zarovnať.' : fs.length === 1 ? 'Vyber ešte pravé video (tlačidlo Video pod ním) alebo uloženú analýzu.' : 'Vyber dve videá alebo dve uložené analýzy.';
+    fs.slice(0, 2).forEach((f, i) => { setVideo(i, f, null, f.name); showTrim(i, true); });
+    $('dHint').textContent = fs.length >= 2 ? 'Najprv môžeš každé video zostrihať (posuvník pod videom, Začiatok, Koniec, Strihať). Potom ich posuň na odlep (◀︎ ▶︎) a stlač Zarovnať.' : fs.length === 1 ? 'Vyber ešte pravé video (Video pod ním) alebo uloženú analýzu (Analýza).' : 'Vyber dve videá alebo dve uložené analýzy.';
     log('duo', { n: fs.length }); window.scrollTo(0, 0);
   }
   function close() {
     stop();
-    for (const d of sides) { d.v.pause(); d.v.removeAttribute('src'); d.v.load(); if (d.url) URL.revokeObjectURL(d.url); d.url = null; d.a = null; d.name = ''; d.lab.innerHTML = ''; d.el.querySelector('.dst').classList.remove('has'); d.cv.getContext('2d').clearRect(0, 0, d.cv.width, d.cv.height); }
+    for (const d of sides) { d.el.querySelector('.dtrim').hidden = true; d.file = null; d.v.pause(); d.v.removeAttribute('src'); d.v.load(); if (d.url) URL.revokeObjectURL(d.url); d.url = null; d.a = null; d.name = ''; d.lab.innerHTML = ''; d.el.querySelector('.dst').classList.remove('has'); d.cv.getContext('2d').clearRect(0, 0, d.cv.width, d.cv.height); }
     $('duo').hidden = true; S.duo = false; S.duoFromApp = false; $('duoBack').hidden = true;
   }
   function backToApp() { close(); $('app').hidden = false; fit(); seekTo(v.currentTime).then(refresh); window.scrollTo(0, 0); }
@@ -1619,13 +1665,19 @@ const Duo = (() => {
       const blob = await projVideo(p, 'duo'); if (!blob) return;
       const a = analyzeProj(p);
       $('projDlg').hidden = true;
-      setVideo(i, blob, a ? Object.assign({ track: p.track.slice().sort((x, y) => x.t - y.t) }, a) : null, p.name + (p.client ? ' · ' + p.client : ''));
+      setVideo(i, blob, a ? Object.assign({ track: p.track.slice().sort((x, y) => x.t - y.t) }, a) : null, p.name + (p.client ? ' · ' + p.client : '')); showTrim(i, false);
       log('duoProj', { i, id });
     } catch (e) { log('duoErr', { msg: String(e && e.message || e) }); }
   }
   sides.forEach((d, i) => {
-    d.el.querySelector('input[data-a="file"]').addEventListener('change', e => { const f = e.target.files && e.target.files[0]; if (f) setVideo(i, f, null, f.name); e.target.value = ''; });
+    d.el.querySelector('input[data-a="file"]').addEventListener('change', e => { const f = e.target.files && e.target.files[0]; if (f) { setVideo(i, f, null, f.name); showTrim(i, true); } e.target.value = ''; });
     d.el.querySelector('[data-a="proj"]').addEventListener('click', () => openList(i ? 'duoB' : 'duoA'));
+    d.el.querySelector('[data-a="trim"]').addEventListener('click', () => showTrim(i, d.el.querySelector('.dtrim').hidden));
+    d.el.querySelector('[data-a="nocut"]').addEventListener('click', () => { d.tin = d.tout = null; showTrim(i, false); });
+    d.el.querySelector('[data-a="tin"]').addEventListener('click', () => { d.tin = d.v.currentTime; if (d.tout != null && d.tout <= d.tin) d.tout = null; trimLabel(i); });
+    d.el.querySelector('[data-a="tout"]').addEventListener('click', () => { d.tout = d.v.currentTime; if (d.tin != null && d.tin >= d.tout) d.tin = null; trimLabel(i); });
+    d.el.querySelector('[data-a="cut"]').addEventListener('click', () => cut(i));
+    d.el.querySelector('.dpos').addEventListener('input', e => { if (playing) stop(); const t = +e.target.value; d.v.currentTime = t; d.off = t - tau; drawSide(d); });
     d.el.querySelector('[data-a="back"]').addEventListener('click', () => nudge(i, -1));
     d.el.querySelector('[data-a="fwd"]').addEventListener('click', () => nudge(i, 1));
   });
