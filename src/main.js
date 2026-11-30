@@ -8,7 +8,7 @@ const S = { tin: 0, tout: 0, loupe: null, W: 0, H: 0, k: 1, cal: null, track: []
 const fmt = P.fmt;
 
 /* ---------- diagnostický záznam (ukladá sa do databázy artefaktu, číta ho Claude) ---------- */
-const VER = '0.5.3';
+const VER = '0.5.4';
 const SID = new Date().toISOString().slice(0, 19).replace(/[-:T]/g, '') + '-' + Math.random().toString(36).slice(2, 6);
 const LOG = []; let logDirty = false, dbDoc = null, flushing = false;
 function log(ev, data) {
@@ -86,7 +86,7 @@ function goHome() {
   }
   b.dataset.sure = ''; b.textContent = '← Iné video'; b.classList.remove('danger');
   if (S.duo) Duo.close();
-  S.duoState = null; $('duoRet').hidden = true;
+  S.duoState = null; S.duoAuto = null; $('duoRet').hidden = true;
   S.gen = (S.gen || 0) + 1;
   if (S.busy) { S.stop = true; if (S.fin) S.fin(); }
   v.pause(); v.removeAttribute('src'); v.load();
@@ -188,7 +188,8 @@ v.addEventListener('loadeddata', () => {
         S.tin = await matchOffset(est); S.tout = Math.min(v.duration, S.tin + want);
         trimUI(); log('clip', { dur: v.duration, est, tin: S.tin });
       }
-      await seekTo(S.tin + 0.001); autoDetect('load');
+      await seekTo(S.tin + 0.001); await autoDetect('load');
+      if (S.duoAuto) duoAutoRun();
     })();
   }
 });
@@ -650,7 +651,7 @@ $('run').addEventListener('click', async () => {
   await analyzeFrom(S.cal.t, { x: S.cal.cx, y: S.cal.cy });
   if ($('bodyOn').checked && S.res && !S.stop) trackBody();
 });
-$('stop').addEventListener('click', () => { S.stop = true; if (S.fin) S.fin(); });
+$('stop').addEventListener('click', () => { S.stop = true; S.duoAuto = null; if (S.fin) S.fin(); });
 $('rerun').addEventListener('click', () => {
   const i = nearestIdx(v.currentTime); if (i < 0) return;
   const q = S.track[i]; analyzeFrom(q.t, { x: q.x, y: q.y });
@@ -1480,7 +1481,13 @@ function cmpUI() {
   $('cmpBtn').disabled = !S.res || S.busy; $('duoAdd').disabled = !S.file || S.busy || S.phase === 'trim'; $('cmpClr').hidden = !C;
   [...$('chSel').options].forEach(o => { if (o.value.startsWith('cmp')) o.hidden = !C; });
   if (!C || !S.res) { box.innerHTML = ''; box.hidden = true; if (!C && $('chSel').value.startsWith('cmp')) $('chSel').value = 'bar'; return; }
-  const a = S.res.m, b = C.res.m, ab = S.bres && S.bres.m, bb = C.bres && C.bres.m;
+  box.hidden = false;
+  box.innerHTML = `<div class="bhead">Porovnanie <span class="ver">· teraz vs. <b style="color:#d63cbd">${esc(C.name)}</b>${C.client ? ' · ' + esc(C.client) : ''} · ${esc(fdate(C.date))}</span></div>` +
+    cmpTable(S.res, S.bres, C.res, C.bres, 'Teraz', 'Porovnanie') + `<p class="ver bnote">Na videu je dráha porovnávaného pokusu fialovou prerušovanou čiarou, zarovnaná na štart. Grafy: Porovnanie rýchlosti a dráhy.</p>`;
+}
+// tabuľka metrík dvoch pokusov: A, B, rozdiel A − B
+function cmpTable(RA, BA, RB, BB, hA, hB) {
+  const a = RA.m, b = RB.m, ab = BA && BA.m, bb = BB && BB.m;
   const rows = [
     ['Vmax', a.vmax, b.vmax, 'm/s', 1, 2], ['Ymax', a.ymax, b.ymax, 'm', 1, 2], ['Pokles pri zachytení', a.drop, b.drop, 'cm', 100, 1],
     ['Výška zachytenia', a.catchRel, b.catchRel, '% Ymax', 1, 0], ['X1 k telu', a.x1, b.x1, 'cm', 100, 1], ['X2 od tela', a.x2, b.x2, 'cm', 100, 1],
@@ -1489,11 +1496,8 @@ function cmpUI() {
     ['Uhol kolena v zachytení', ab && ab.kneeCatch, bb && bb.kneeCatch, '°', 1, 0], ['Bedro pri vystretí', ab && ab.hipExt, bb && bb.hipExt, '°', 1, 0]
   ].filter(r => r[1] != null || r[2] != null);
   const f = (x, k, d) => x == null ? '–' : fmt(x * k, d), df = (x, y, k, d) => { if (x == null || y == null) return ''; const q = +((x - y) * k).toFixed(d); return q === 0 ? '0' : (q > 0 ? '+' : '') + fmt(q, d); };
-  box.hidden = false;
-  box.innerHTML = `<div class="bhead">Porovnanie <span class="ver">· teraz vs. <b style="color:#d63cbd">${esc(C.name)}</b>${C.client ? ' · ' + esc(C.client) : ''} · ${esc(fdate(C.date))}</span></div>
-    <table class="btab"><thead><tr><th></th><th>Teraz</th><th style="color:#d63cbd">Porovnanie</th><th>Rozdiel</th></tr></thead><tbody>` +
-    rows.map(([n, x, y, u, k, d]) => `<tr><td>${n}</td><td>${f(x, k, d)}</td><td>${f(y, k, d)}</td><td>${df(x, y, k, d)} <span class="ver">${u}</span></td></tr>`).join('') +
-    `</tbody></table><p class="ver bnote">Na videu je dráha porovnávaného pokusu fialovou prerušovanou čiarou, zarovnaná na štart. Grafy: Porovnanie rýchlosti a dráhy.</p>`;
+  return `<table class="btab"><thead><tr><th></th><th>${hA}</th><th style="color:#d63cbd">${hB}</th><th>Rozdiel</th></tr></thead><tbody>` +
+    rows.map(([n, x, y, u, k, d]) => `<tr><td>${n}</td><td>${f(x, k, d)}</td><td>${f(y, k, d)}</td><td>${df(x, y, k, d)} <span class="ver">${u}</span></td></tr>`).join('') + '</tbody></table>';
 }
 $('cmpBtn').addEventListener('click', () => openList('cmp'));
 $('cmpClr').addEventListener('click', () => { S.cmp = null; cmpUI(); draw(); chart(); });
@@ -1589,7 +1593,7 @@ const Duo = (() => {
     d.v.onloadedmetadata = () => {
       // analýza: zarovnať na odlep činky; inak začiatok videa (alebo začiatok strihu)
       d.off = a ? a.res.T[a.res.m.iStart] : 0;
-      label(i); seekAll(0); trimLabel(i);
+      label(i); seekAll(0); trimLabel(i); cmpUI2();
       if (after) after();
       if (sides.every(x => x.v.src) && /^Vyber|^Vpravo/.test($('dHint').textContent)) $('dHint').textContent = sides.every(x => x.a) ? 'Obe analýzy sú zarovnané na odlep činky.' : 'Posuň video bez analýzy na odlep činky (◀︎ ▶︎ pod ním) a stlač Zarovnať.';
     };
@@ -1634,6 +1638,11 @@ const Duo = (() => {
     } finally { d.busy = false; btns.forEach(b => b.disabled = false); }
   }
   // analýza videa z jednej strany: prejde do bežnej analýzy, potom sa vráti vedľa seba s výsledkom
+  function analyzeAll() {
+    const q = sides.map((d, k) => d.file && !d.a ? k : -1).filter(k => k >= 0);
+    if (!q.length) return;
+    S.duoAuto = { queue: q.slice(1) }; analyze(q[0]);
+  }
   function analyze(i) {
     const d = sides[i]; if (!d.file || d.busy) return;
     if (playing) stop();
@@ -1658,6 +1667,16 @@ const Duo = (() => {
     });
     $('dHint').textContent = a ? 'Analýza je pri videu. ' + (sides.some(x => x.file && !x.a) ? 'Druhé video môžeš analyzovať tlačidlom Analyzovať pod ním.' : 'Obe videá sú zarovnané na odlep činky.') : 'Video nebolo analyzované.';
     window.scrollTo(0, 0);
+    const Q = S.duoAuto;
+    if (Q && Q.queue.length && a) { const nx = Q.queue.shift(); setTimeout(() => { if (S.duo && sides[nx].v.readyState >= 1) analyze(nx); else { const w = () => { sides[nx].v.removeEventListener('loadedmetadata', w); analyze(nx); }; sides[nx].v.addEventListener('loadedmetadata', w); } }, 400); $('dHint').textContent = 'Analyzujem druhé video…'; }
+    else { if (Q && a) $('dHint').textContent = 'Obe videá sú analyzované a zarovnané na odlep činky. Porovnanie je pod videami.'; S.duoAuto = null; }
+  }
+  function cmpUI2() {
+    const A = sides[0].a, B = sides[1].a, box = $('dCmp');
+    $('dAnaAll').hidden = !sides.some(d => d.file && !d.a) || !sides.every(d => d.file);
+    if (!A || !B) { box.hidden = true; box.innerHTML = ''; return; }
+    box.hidden = false;
+    box.innerHTML = `<div class="bhead">Porovnanie <span class="ver">· ľavé vs. <b style="color:#d63cbd">pravé</b> · rozdiel = ľavé − pravé</span></div>` + cmpTable(A.res, A.bres, B.res, B.bres, 'Ľavé', 'Pravé');
   }
   function label(i) {
     const d = sides[i], a = d.a;
@@ -1673,18 +1692,18 @@ const Duo = (() => {
       v.pause();
       const a = S.res ? { track: S.track.slice().sort((x, y) => x.t - y.t), res: S.res, bres: S.bres } : null;
       setVideo(0, S.file, a, S.proj ? S.proj.name + (S.proj.client ? ' · ' + S.proj.client : '') : (S.file.name || 'Aktuálna analýza'));
-      $('dHint').textContent = 'Vpravo vyber ďalšie video (Video) alebo uloženú analýzu (Analýza).';
+      $('dHint').textContent = 'Vpravo vyber ďalšie video (Video) alebo uloženú analýzu (Uložená).';
       log('duo', { fromApp: 1 }); window.scrollTo(0, 0); return;
     }
     const fs = [...(files || [])].filter(f => /^video\//.test(f.type) || /\.(mov|mp4|m4v|webm)$/i.test(f.name));
     fs.slice(0, 2).forEach((f, i) => { setVideo(i, f, null, f.name); showTrim(i, true); });
-    $('dHint').textContent = fs.length >= 2 ? 'Najprv môžeš každé video zostrihať (posuvník pod videom, Začiatok, Koniec, Strihať). Potom ich posuň na odlep (◀︎ ▶︎) a stlač Zarovnať.' : fs.length === 1 ? 'Vyber ešte pravé video (Video pod ním) alebo uloženú analýzu (Analýza).' : 'Vyber dve videá alebo dve uložené analýzy.';
+    $('dHint').textContent = fs.length >= 2 ? 'Najprv môžeš každé video zostrihať (posuvník pod videom, Začiatok, Koniec, Strihať). Potom ich posuň na odlep (◀︎ ▶︎) a stlač Zarovnať.' : fs.length === 1 ? 'Vyber ešte pravé video (Video pod ním) alebo uloženú analýzu (Uložená).' : 'Vyber dve videá alebo dve uložené analýzy.';
     log('duo', { n: fs.length }); window.scrollTo(0, 0);
   }
   function close() {
     stop();
     for (const d of sides) { d.el.querySelector('.dtrim').hidden = true; d.file = null; d.v.pause(); d.v.removeAttribute('src'); d.v.load(); if (d.url) URL.revokeObjectURL(d.url); d.url = null; d.a = null; d.name = ''; d.lab.innerHTML = ''; d.el.querySelector('.dst').classList.remove('has'); d.cv.getContext('2d').clearRect(0, 0, d.cv.width, d.cv.height); }
-    $('duo').hidden = true; S.duo = false; S.duoFromApp = false; $('duoBack').hidden = true;
+    $('duo').hidden = true; S.duo = false; S.duoFromApp = false; $('duoBack').hidden = true; $('dCmp').hidden = true; $('dAnaAll').hidden = true;
   }
   function backToApp() { close(); $('app').hidden = false; fit(); seekTo(v.currentTime).then(refresh); window.scrollTo(0, 0); }
   async function pickProj(i, id) {
@@ -1725,8 +1744,20 @@ const Duo = (() => {
     else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { for (let k = 0; k < (e.shiftKey ? 10 : 1); k++) step(e.key === 'ArrowLeft' ? -1 : 1); e.preventDefault(); }
   });
   $('duoBack').addEventListener('click', backToApp);
+  $('dAnaAll').addEventListener('click', analyzeAll);
   return { open, close, pickProj, restore };
 })();
+// automatická analýza pre „Analyzovať obe“: kotúč → činka → telo → späť vedľa seba
+async function duoAutoRun() {
+  if (!(S.cal && calR() >= minR())) { S.duoAuto = null; $('hint').textContent = 'Kotúč sa nenašiel automaticky. Označ ho, stlač 2. Analyzovať a potom hore ← Späť vedľa seba.'; return; }
+  S.track = []; S.body = null; S.bres = null;
+  await analyzeFrom(S.cal.t, { x: S.cal.cx, y: S.cal.cy });
+  if (!S.duoAuto) return;
+  if (!S.res || S.stop) { S.duoAuto = null; $('hint').textContent = 'Analýza sa nedokončila. Skontroluj ju a stlač hore ← Späť vedľa seba.'; return; }
+  if ($('bodyOn').checked) await trackBody();
+  if (!S.duoAuto) return;
+  $('duoRet').click();
+}
 $('duoRet').addEventListener('click', () => {
   if (S.busy) return;
   const a = S.res ? { track: S.track.slice().sort((x, y) => x.t - y.t), res: S.res, bres: S.bres } : null;
