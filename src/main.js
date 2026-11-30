@@ -8,7 +8,7 @@ const S = { tin: 0, tout: 0, loupe: null, W: 0, H: 0, k: 1, cal: null, track: []
 const fmt = P.fmt;
 
 /* ---------- diagnostický záznam (ukladá sa do databázy artefaktu, číta ho Claude) ---------- */
-const VER = '0.4.2';
+const VER = '0.4.3';
 const SID = new Date().toISOString().slice(0, 19).replace(/[-:T]/g, '') + '-' + Math.random().toString(36).slice(2, 6);
 const LOG = []; let logDirty = false, dbDoc = null, flushing = false;
 function log(ev, data) {
@@ -155,6 +155,7 @@ document.addEventListener('keydown', e => {
   else if (k === 'a' || k === 'A') click('run');
   else if (k === 'u' || k === 'U') click('angle');
   else if (k === 'l' || k === 'L') click('line');
+  else if ((k === 't' || k === 'T') && S.bres) toggleSkel();
   else if (k === 'Escape') { if (['angle', 'line', 'fix'].includes(S.mode)) setMode(S.track.length ? 'view' : (S.cal ? 'ready' : 'calib1')); }
   else return;
   log('key', { k });
@@ -935,7 +936,8 @@ function draw() {
     c.beginPath(); c.arc(cal.cx * s, cal.cy * s, 7 * D, 0, 7); c.fill();
   }
   if (S.cmp && S.res && S.cal) cmpOverlay(c, s, D);
-  if (S.bres && $('skel').checked) skeleton(c, s, D);
+  $('skelBtn').hidden = !S.bres;
+  if (S.bres && skelOn) skeleton(c, s, D);
   for (const d of S.draw) shape(c, d, s, false);
   if (S.tmp.length) shape(c, { type: S.mode, pts: S.tmp }, s, true);
   if (S.loupe) loupe(c, S.loupe, s, D);
@@ -1070,7 +1072,13 @@ function chartCmpPath(cv, c, D, ink, mute) {
   cv.onpointerdown = null;
 }
 $('chSel').addEventListener('change', chart);
-$('skel').addEventListener('change', draw);
+// kostra a uhly tela na videu: prepínač (zapamätá sa v zariadení)
+let skelOn = true; try { skelOn = localStorage.getItem('wla-skel') !== '0'; } catch (_) {}
+function skelUI() { const b = $('skelBtn'); b.setAttribute('aria-pressed', skelOn ? 'true' : 'false'); b.textContent = skelOn ? 'Telo: zap.' : 'Telo: vyp.'; }
+function toggleSkel() { skelOn = !skelOn; try { localStorage.setItem('wla-skel', skelOn ? '1' : '0'); } catch (_) {} skelUI(); draw(); log('skel', { on: skelOn ? 1 : 0 }); }
+$('skelBtn').addEventListener('click', e => { e.stopPropagation(); toggleSkel(); });
+$('skelBtn').addEventListener('pointerdown', e => e.stopPropagation());
+skelUI();
 window.addEventListener('resize', fit);
 /* ---------- uložené analýzy (v tomto zariadení: IndexedDB, video a dáta zvlášť) ---------- */
 const newId = p => p + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);

@@ -48,6 +48,8 @@ button:focus-visible,select:focus-visible,input:focus-visible,.btn:focus-within{
 #stage{position:relative;margin:0 auto;background:#000;border-radius:12px;overflow:hidden;max-width:100%}
 #stage video{display:block;width:100%;height:100%}
 #ov{position:absolute;inset:0;width:100%;height:100%}
+.skelbtn{position:absolute;top:8px;right:8px;z-index:2;min-height:34px;padding:0 12px;font-size:14px;border-radius:17px;background:rgba(0,0,0,.6);color:#fff;border:1px solid rgba(255,255,255,.35);backdrop-filter:blur(4px)}
+.skelbtn[aria-pressed="true"]{background:#2e9e5b;border-color:#2e9e5b}
 #hint{min-height:24px;margin:8px 0 0;font-size:15px;font-weight:500}
 .prog{height:4px;background:var(--line);border-radius:2px;overflow:hidden;margin-top:6px}
 .prog i{display:block;height:100%;width:0;background:var(--red)}
@@ -171,7 +173,7 @@ kbd{font:600 12px ui-monospace,monospace;border:1px solid var(--line);border-bot
 </head>
 <body>
 <main>
-<header><h1>Weightlifting <b>Analyzer</b></h1><span class="ver">v0.4.2 · dráha a rýchlosť činky · prototyp</span><span id="fname" class="fname"></span><button id="backBtn" class="hbtn" hidden>← Iné video</button><button id="projBtn" class="hbtn">Moje analýzy</button></header>
+<header><h1>Weightlifting <b>Analyzer</b></h1><span class="ver">v0.4.3 · dráha a rýchlosť činky · prototyp</span><span id="fname" class="fname"></span><button id="backBtn" class="hbtn" hidden>← Iné video</button><button id="projBtn" class="hbtn">Moje analýzy</button></header>
 <ol id="steps" class="steps" hidden><li id="st1"><b>1</b> Strih</li><li id="st2"><b>2</b> Analýza</li></ol>
 
 <section id="pick" class="pick">
@@ -188,7 +190,7 @@ kbd{font:600 12px ui-monospace,monospace;border:1px solid var(--line);border-bot
 <section id="app" class="app" hidden>
  <div class="vcol" id="vcol">
   <div id="p-video">
-    <div id="wrap"><div id="stage"><video id="v" playsinline muted preload="auto"></video><canvas id="ov"></canvas></div></div>
+    <div id="wrap"><div id="stage"><video id="v" playsinline muted preload="auto"></video><canvas id="ov"></canvas><button id="skelBtn" class="skelbtn" hidden aria-pressed="true" title="Zobraziť / skryť kostru a uhly (T)">Telo: zap.</button></div></div>
     <p id="hint" aria-live="polite"></p>
     <div class="prog" id="prog" hidden><i></i></div>
     <p id="diag" class="ver"></p>
@@ -278,7 +280,6 @@ kbd{font:600 12px ui-monospace,monospace;border:1px solid var(--line);border-bot
     <div class="row">
       <label class="chk"><input id="bodyOn" type="checkbox" checked> Po analýze sledovať aj telo</label>
       <button id="bodyRun" disabled title="Kostra, uhly a presun pod činku">Sledovať telo</button>
-      <label class="chk"><input id="skel" type="checkbox" checked> Kostra</label>
     </div>
   </div>
   <div id="p-tools" class="panel">
@@ -302,6 +303,7 @@ kbd{font:600 12px ui-monospace,monospace;border:1px solid var(--line);border-bot
         <span><kbd>N</kbd></span><span>nájsť kotúč na tejto snímke</span>
         <span><kbd>A</kbd></span><span>analyzovať</span>
         <span><kbd>U</kbd> <kbd>L</kbd></span><span>uhol / čiara</span>
+        <span><kbd>T</kbd></span><span>kostra a uhly tela: zapnúť / vypnúť</span>
         <span><kbd>Esc</kbd></span><span>zrušiť nástroj</span>
         <span><kbd>Cmd/Ctrl+Z</kbd></span><span>späť</span>
       </div>
@@ -599,7 +601,7 @@ const S = { tin: 0, tout: 0, loupe: null, W: 0, H: 0, k: 1, cal: null, track: []
 const fmt = P.fmt;
 
 /* ---------- diagnostický záznam (ukladá sa do databázy artefaktu, číta ho Claude) ---------- */
-const VER = '0.4.2';
+const VER = '0.4.3';
 const SID = new Date().toISOString().slice(0, 19).replace(/[-:T]/g, '') + '-' + Math.random().toString(36).slice(2, 6);
 const LOG = []; let logDirty = false, dbDoc = null, flushing = false;
 function log(ev, data) {
@@ -746,6 +748,7 @@ document.addEventListener('keydown', e => {
   else if (k === 'a' || k === 'A') click('run');
   else if (k === 'u' || k === 'U') click('angle');
   else if (k === 'l' || k === 'L') click('line');
+  else if ((k === 't' || k === 'T') && S.bres) toggleSkel();
   else if (k === 'Escape') { if (['angle', 'line', 'fix'].includes(S.mode)) setMode(S.track.length ? 'view' : (S.cal ? 'ready' : 'calib1')); }
   else return;
   log('key', { k });
@@ -1526,7 +1529,8 @@ function draw() {
     c.beginPath(); c.arc(cal.cx * s, cal.cy * s, 7 * D, 0, 7); c.fill();
   }
   if (S.cmp && S.res && S.cal) cmpOverlay(c, s, D);
-  if (S.bres && $('skel').checked) skeleton(c, s, D);
+  $('skelBtn').hidden = !S.bres;
+  if (S.bres && skelOn) skeleton(c, s, D);
   for (const d of S.draw) shape(c, d, s, false);
   if (S.tmp.length) shape(c, { type: S.mode, pts: S.tmp }, s, true);
   if (S.loupe) loupe(c, S.loupe, s, D);
@@ -1661,7 +1665,13 @@ function chartCmpPath(cv, c, D, ink, mute) {
   cv.onpointerdown = null;
 }
 $('chSel').addEventListener('change', chart);
-$('skel').addEventListener('change', draw);
+// kostra a uhly tela na videu: prepínač (zapamätá sa v zariadení)
+let skelOn = true; try { skelOn = localStorage.getItem('wla-skel') !== '0'; } catch (_) {}
+function skelUI() { const b = $('skelBtn'); b.setAttribute('aria-pressed', skelOn ? 'true' : 'false'); b.textContent = skelOn ? 'Telo: zap.' : 'Telo: vyp.'; }
+function toggleSkel() { skelOn = !skelOn; try { localStorage.setItem('wla-skel', skelOn ? '1' : '0'); } catch (_) {} skelUI(); draw(); log('skel', { on: skelOn ? 1 : 0 }); }
+$('skelBtn').addEventListener('click', e => { e.stopPropagation(); toggleSkel(); });
+$('skelBtn').addEventListener('pointerdown', e => e.stopPropagation());
+skelUI();
 window.addEventListener('resize', fit);
 /* ---------- uložené analýzy (v tomto zariadení: IndexedDB, video a dáta zvlášť) ---------- */
 const newId = p => p + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);

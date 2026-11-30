@@ -41,6 +41,8 @@ button:focus-visible,select:focus-visible,input:focus-visible,.btn:focus-within{
 #stage{position:relative;margin:0 auto;background:#000;border-radius:12px;overflow:hidden;max-width:100%}
 #stage video{display:block;width:100%;height:100%}
 #ov{position:absolute;inset:0;width:100%;height:100%}
+.skelbtn{position:absolute;top:8px;right:8px;z-index:2;min-height:34px;padding:0 12px;font-size:14px;border-radius:17px;background:rgba(0,0,0,.6);color:#fff;border:1px solid rgba(255,255,255,.35);backdrop-filter:blur(4px)}
+.skelbtn[aria-pressed="true"]{background:#2e9e5b;border-color:#2e9e5b}
 #hint{min-height:24px;margin:8px 0 0;font-size:15px;font-weight:500}
 .prog{height:4px;background:var(--line);border-radius:2px;overflow:hidden;margin-top:6px}
 .prog i{display:block;height:100%;width:0;background:var(--red)}
@@ -164,7 +166,7 @@ kbd{font:600 12px ui-monospace,monospace;border:1px solid var(--line);border-bot
 </head>
 <body>
 <main>
-<header><h1>Weightlifting <b>Analyzer</b></h1><span class="ver">v0.4.2 · dráha a rýchlosť činky · prototyp</span><span id="fname" class="fname"></span><button id="backBtn" class="hbtn" hidden>← Iné video</button><button id="projBtn" class="hbtn">Moje analýzy</button></header>
+<header><h1>Weightlifting <b>Analyzer</b></h1><span class="ver">v0.4.3 · dráha a rýchlosť činky · prototyp</span><span id="fname" class="fname"></span><button id="backBtn" class="hbtn" hidden>← Iné video</button><button id="projBtn" class="hbtn">Moje analýzy</button></header>
 <ol id="steps" class="steps" hidden><li id="st1"><b>1</b> Strih</li><li id="st2"><b>2</b> Analýza</li></ol>
 
 <section id="pick" class="pick">
@@ -181,7 +183,7 @@ kbd{font:600 12px ui-monospace,monospace;border:1px solid var(--line);border-bot
 <section id="app" class="app" hidden>
  <div class="vcol" id="vcol">
   <div id="p-video">
-    <div id="wrap"><div id="stage"><video id="v" playsinline muted preload="auto"></video><canvas id="ov"></canvas></div></div>
+    <div id="wrap"><div id="stage"><video id="v" playsinline muted preload="auto"></video><canvas id="ov"></canvas><button id="skelBtn" class="skelbtn" hidden aria-pressed="true" title="Zobraziť / skryť kostru a uhly (T)">Telo: zap.</button></div></div>
     <p id="hint" aria-live="polite"></p>
     <div class="prog" id="prog" hidden><i></i></div>
     <p id="diag" class="ver"></p>
@@ -271,7 +273,6 @@ kbd{font:600 12px ui-monospace,monospace;border:1px solid var(--line);border-bot
     <div class="row">
       <label class="chk"><input id="bodyOn" type="checkbox" checked> Po analýze sledovať aj telo</label>
       <button id="bodyRun" disabled title="Kostra, uhly a presun pod činku">Sledovať telo</button>
-      <label class="chk"><input id="skel" type="checkbox" checked> Kostra</label>
     </div>
   </div>
   <div id="p-tools" class="panel">
@@ -295,6 +296,7 @@ kbd{font:600 12px ui-monospace,monospace;border:1px solid var(--line);border-bot
         <span><kbd>N</kbd></span><span>nájsť kotúč na tejto snímke</span>
         <span><kbd>A</kbd></span><span>analyzovať</span>
         <span><kbd>U</kbd> <kbd>L</kbd></span><span>uhol / čiara</span>
+        <span><kbd>T</kbd></span><span>kostra a uhly tela: zapnúť / vypnúť</span>
         <span><kbd>Esc</kbd></span><span>zrušiť nástroj</span>
         <span><kbd>Cmd/Ctrl+Z</kbd></span><span>späť</span>
       </div>
