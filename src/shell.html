@@ -159,7 +159,7 @@ kbd{font:600 12px ui-monospace,monospace;border:1px solid var(--line);border-bot
 </head>
 <body>
 <main>
-<header><h1>Weightlifting <b>Analyzer</b></h1><span class="ver">v0.4.0 · dráha a rýchlosť činky · prototyp</span><span id="fname" class="fname"></span><button id="backBtn" class="hbtn" hidden>← Iné video</button><button id="projBtn" class="hbtn">Moje analýzy</button></header>
+<header><h1>Weightlifting <b>Analyzer</b></h1><span class="ver">v0.4.1 · dráha a rýchlosť činky · prototyp</span><span id="fname" class="fname"></span><button id="backBtn" class="hbtn" hidden>← Iné video</button><button id="projBtn" class="hbtn">Moje analýzy</button></header>
 <ol id="steps" class="steps" hidden><li id="st1"><b>1</b> Strih</li><li id="st2"><b>2</b> Analýza</li></ol>
 
 <section id="pick" class="pick">
@@ -204,13 +204,14 @@ kbd{font:600 12px ui-monospace,monospace;border:1px solid var(--line);border-bot
  <div class="mcol">
   <div id="p-chart">
     <h2>Graf</h2>
-    <div class="row chrow"><select id="chSel" aria-label="Čo ukazuje graf"><option value="bar">Graf: Činka</option><option value="body">Graf: Telo (uhly)</option></select><div class="legend" id="legBar"><span><i></i>dráha: pomaly → rýchlo</span><span style="color:var(--red)">━ vertikálna rýchlosť (m/s)</span><span style="color:var(--blue)">━ výška činky (m)</span></div><div class="legend" id="legBody" hidden><span style="color:#2e9e5b">━ koleno</span><span style="color:#e07b00">━ bedro</span><span style="color:#8a4fd6">━ trup od zvislice</span></div></div>
+    <div class="row chrow"><select id="chSel" aria-label="Čo ukazuje graf"><option value="bar">Graf: Činka</option><option value="body">Graf: Telo (uhly)</option><option value="cmpv" hidden>Graf: Porovnanie rýchlosti</option><option value="cmpp" hidden>Graf: Porovnanie dráhy</option></select><div class="legend" id="legBar"><span><i></i>dráha: pomaly → rýchlo</span><span style="color:var(--red)">━ vertikálna rýchlosť (m/s)</span><span style="color:var(--blue)">━ výška činky (m)</span></div><div class="legend" id="legCmp" hidden><span style="color:var(--red)">━ teraz</span><span style="color:#d63cbd">╍ porovnávaný pokus</span></div><div class="legend" id="legBody" hidden><span style="color:#2e9e5b">━ koleno</span><span style="color:#e07b00">━ bedro</span><span style="color:#8a4fd6">━ trup od zvislice</span></div></div>
     <div class="fig"><canvas id="ch" aria-label="Graf rýchlosti a výšky činky"></canvas></div>
   </div>
   <div id="p-res" class="panel">
     <h3>Výsledky</h3>
     <h2>Metriky</h2>
-    <div class="row"><button id="save" class="pri" disabled title="Uložiť analýzu (Cmd/Ctrl+S)">Uložiť analýzu</button><span id="savedAs" class="ver"></span></div>
+    <div class="row"><button id="save" class="pri" disabled title="Uložiť analýzu (Cmd/Ctrl+S)">Uložiť analýzu</button><button id="cmpBtn" disabled>Porovnať s…</button><button id="cmpClr" hidden>Zrušiť porovnanie</button><span id="savedAs" class="ver"></span></div>
+    <div id="cmpBox" class="mets" hidden></div>
     <ul class="warn" id="warn"></ul>
     <div class="mets" id="mets"></div>
   </div>
@@ -306,7 +307,7 @@ kbd{font:600 12px ui-monospace,monospace;border:1px solid var(--line);border-bot
   <div class="row"><button id="sOk" class="pri">Uložiť</button><button id="sNew" hidden>Uložiť ako novú</button><button id="sCancel">Zrušiť</button><span id="sMsg" class="ver"></span></div>
 </div></div>
 <div id="projDlg" class="modal" hidden><div class="sheet wide" role="dialog" aria-label="Moje analýzy">
-  <div class="row"><h3 style="margin:0;flex:1">Moje analýzy</h3><button id="pClose">Zavrieť</button></div>
+  <div class="row"><h3 id="pTitle" style="margin:0;flex:1">Moje analýzy</h3><button id="pClose">Zavrieť</button></div>
   <div id="cloud" class="cloud">
     <div id="cOut">
       <b>Telefón aj počítač</b><span class="ver">Prihlás sa účtom z trénerskej appky Performance For Sport – uložené analýzy sa potom samy zjednotia vo všetkých tvojich zariadeniach.</span>

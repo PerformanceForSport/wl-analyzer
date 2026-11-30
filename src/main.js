@@ -8,7 +8,7 @@ const S = { tin: 0, tout: 0, loupe: null, W: 0, H: 0, k: 1, cal: null, track: []
 const fmt = P.fmt;
 
 /* ---------- diagnostický záznam (ukladá sa do databázy artefaktu, číta ho Claude) ---------- */
-const VER = '0.4.0';
+const VER = '0.4.1';
 const SID = new Date().toISOString().slice(0, 19).replace(/[-:T]/g, '') + '-' + Math.random().toString(36).slice(2, 6);
 const LOG = []; let logDirty = false, dbDoc = null, flushing = false;
 function log(ev, data) {
@@ -88,7 +88,7 @@ function goHome() {
   if (S.busy) { S.stop = true; if (S.fin) S.fin(); }
   v.pause(); v.removeAttribute('src'); v.load();
   if (S.url) { URL.revokeObjectURL(S.url); S.url = null; }
-  Object.assign(S, { file: null, orig: null, proj: null, projId: null, pending: null, cal: null, track: [], res: null, draw: [], tmp: [], cands: [], dirty: false, phase: 'trim', body: null, bres: null });
+  Object.assign(S, { file: null, orig: null, proj: null, projId: null, pending: null, cal: null, track: [], res: null, draw: [], tmp: [], cands: [], dirty: false, phase: 'trim', body: null, bres: null, cmp: null });
   document.body.classList.remove('trimming');
   $('app').hidden = true; $('pick').hidden = false; b.hidden = true;
   $('fname').textContent = ''; $('file').value = '';
@@ -111,7 +111,7 @@ function loadFile(f, proj, opt) {
   saveUI();
   if (S.url) URL.revokeObjectURL(S.url);
   S.url = URL.createObjectURL(f);
-  Object.assign(S, { cal: null, track: [], res: null, draw: [], tmp: [], body: null, bres: null });
+  Object.assign(S, { cal: null, track: [], res: null, draw: [], tmp: [], body: null, bres: null, cmp: null });
   v.src = S.url; v.load();
   $('pick').hidden = true; $('app').hidden = false; stepsUI();
   setMode('calib1'); metrics();
@@ -705,10 +705,11 @@ async function trackBody() {
 }
 $('bodyRun').addEventListener('click', () => trackBody());
 // telo je ďalej od kamery ako kotúč → dĺžky na tele väčšie, ako ukazuje mierka kotúča
-function depthK() {
-  const r = calR(); if (!(r > 3)) return 1;
-  const f = Math.max(S.W, S.H) / 2 / Math.tan(35 * Math.PI / 180); // telefón ≈ 70° zorný uhol na dlhšej strane
-  const D = f * ((+$('plate').value || 450) / 1000) / (2 * r);
+function depthK(W, H, r, plateMm) {
+  if (W == null) { W = S.W; H = S.H; r = calR(); plateMm = +$('plate').value || 450; }
+  if (!(r > 3)) return 1;
+  const f = Math.max(W, H) / 2 / Math.tan(35 * Math.PI / 180); // telefón ≈ 70° zorný uhol na dlhšej strane
+  const D = f * (plateMm / 1000) / (2 * r);
   return Math.min(1.4, Math.max(1, (D + 0.55) / D));
 }
 function barYAt(t) {
@@ -747,7 +748,7 @@ function spAt(t) {
 const card = (l, val, unit, ref) => `<div class="m"><div class="l">${l}</div><div class="v">${val}<small>${unit}</small></div>${ref ? `<div class="r">${ref}</div>` : ''}</div>`;
 function metrics() {
   const box = $('mets'), wl = $('warn');
-  if (!S.res) { box.innerHTML = '<div class="m"><div class="l">Metriky sa zobrazia po analýze.</div></div>'; wl.innerHTML = ''; return; }
+  if (!S.res) { box.innerHTML = '<div class="m"><div class="l">Metriky sa zobrazia po analýze.</div></div>'; wl.innerHTML = ''; cmpUI(); return; }
   const m = S.res.m, k = m.kind, cm = x => fmt(x * 100, 1), fl = $('floor').checked;
   const hl = fl ? 'nad zemou' : 'od štartu';
   let h = '';
@@ -794,6 +795,7 @@ function metrics() {
   if (+$('facing').value === 0) h += card('Smer vzpierača', m.dirAuto ? (m.dir > 0 ? 'doprava' : 'doľava') : '?', '', m.dirAuto ? 'určené automaticky' : 'nedá sa určiť – vyber ručne');
   h += card('Snímková frekvencia', fmt(m.fs, 0), 'fps', m.fs < 50 ? 'málo na ťah a podsed' : 'filter ' + fmt(m.fc, 0) + ' Hz');
   box.innerHTML = h + bodyHTML();
+  cmpUI();
   const W = S.res.warn;
   wl.innerHTML = W.length ? W.map((w, i) => `<li data-i="${i}">⚠︎ ${w.text} · ukáž snímku</li>`).join('') : '<li class="ok">Žiadne upozornenie podľa predvolených prahov.</li>';
 }
@@ -893,10 +895,20 @@ function draw() {
     if (r > 3) { c.beginPath(); c.arc(cal.cx * s, cal.cy * s, r * s, 0, 7); c.stroke(); c.beginPath(); c.arc(cal.ex * s, cal.ey * s, 7 * D, 0, 7); c.fill(); }
     c.beginPath(); c.arc(cal.cx * s, cal.cy * s, 7 * D, 0, 7); c.fill();
   }
+  if (S.cmp && S.res && S.cal) cmpOverlay(c, s, D);
   if (S.bres && $('skel').checked) skeleton(c, s, D);
   for (const d of S.draw) shape(c, d, s, false);
   if (S.tmp.length) shape(c, { type: S.mode, pts: S.tmp }, s, true);
   if (S.loupe) loupe(c, S.loupe, s, D);
+}
+function cmpOverlay(c, s, D) {
+  const A = S.res, B = S.cmp.res, k = 1 / A.scale, dir = A.m.dir, sb = B.m.iStart;
+  const px = i => (S.cal.cx + (B.x[i] - B.x[sb]) * k * dir) * s, py = i => (S.cal.cy - (B.yd[i] - B.yd[sb]) * k) * s;
+  c.save(); c.setLineDash([8 * D, 6 * D]); c.lineWidth = 3 * D; c.strokeStyle = 'rgba(0,0,0,.45)';
+  c.beginPath(); for (let i = sb; i < B.T.length; i++) i > sb ? c.lineTo(px(i), py(i)) : c.moveTo(px(i), py(i)); c.stroke();
+  c.strokeStyle = '#d63cbd'; c.lineWidth = 2 * D; c.stroke(); c.restore();
+  const j = sb + Math.round((v.currentTime - A.T[A.m.iStart]) / B.m.dt);
+  if (j >= sb && j < B.T.length) { c.fillStyle = '#d63cbd'; c.beginPath(); c.arc(px(j), py(j), 6 * D, 0, 7); c.fill(); }
 }
 // kostra vzpierača na aktuálnej snímke + uhly
 function skeleton(c, s, D) {
@@ -941,9 +953,10 @@ function chart() {
   c.clearRect(0, 0, cv.width, cv.height);
   c.font = `${12 * D}px Inter, system-ui, sans-serif`; c.textBaseline = 'middle';
   if (!S.res) { c.fillStyle = mute; c.fillText('Graf sa zobrazí po analýze.', 16 * D, cv.height / 2); return; }
-  const bodyMode = $('chSel').value === 'body';
-  $('legBar').hidden = bodyMode; $('legBody').hidden = !bodyMode;
+  const mode = $('chSel').value, bodyMode = mode === 'body', cmpMode = mode.startsWith('cmp') && S.cmp;
+  $('legBar').hidden = bodyMode || cmpMode; $('legBody').hidden = !bodyMode; $('legCmp').hidden = !cmpMode;
   if (bodyMode) return chartBody(cv, c, D, ink, mute);
+  if (cmpMode) return mode === 'cmpp' ? chartCmpPath(cv, c, D, ink, mute) : chartCmpVel(cv, c, D, ink, mute);
   const R = S.res, T = R.T, n = T.length, L = 44 * D, Rr = 44 * D, Tp = 16 * D, B = 24 * D, W = cv.width - L - Rr, H = cv.height - Tp - B;
   const t0 = T[0], t1 = T[n - 1], X = t => L + (t - t0) / ((t1 - t0) || 1) * W;
   let vlo = 0, vhi = 0.5, ylo = Infinity, yhi = -Infinity;
@@ -988,6 +1001,34 @@ function chartBody(cv, c, D, ink, mute) {
   line(B.knee, '#2e9e5b'); line(B.hip, '#e07b00'); line(B.trunk, '#8a4fd6');
   const ct = v.currentTime; if (ct >= t0 && ct <= t1) { c.strokeStyle = ink; c.lineWidth = 1.5 * D; c.beginPath(); c.moveTo(X(ct), Tp); c.lineTo(X(ct), Tp + H); c.stroke(); }
   cv.onpointerdown = e => { const rr = cv.getBoundingClientRect(), f = ((e.clientX - rr.left) * D - L) / W; if (f < 0 || f > 1) return; v.pause(); v.currentTime = t0 + f * (t1 - t0); };
+}
+// porovnanie: vertikálna rýchlosť, oba pokusy zarovnané na štart
+function chartCmpVel(cv, c, D, ink, mute) {
+  const A = S.res, B = S.cmp.res, L = 44 * D, Rr = 16 * D, Tp = 16 * D, Bm = 24 * D, W = cv.width - L - Rr, H = cv.height - Tp - Bm;
+  const sa = A.T[A.m.iStart], sb = B.T[B.m.iStart], dur = Math.max(A.T[A.T.length - 1] - sa, B.T[B.T.length - 1] - sb, 0.5) + 0.2;
+  let lo = 0, hi = 0.5; for (const R of [A, B]) for (let i = 0; i < R.T.length; i++) { lo = Math.min(lo, R.vy[i]); hi = Math.max(hi, R.vy[i]); }
+  const X = t => L + (t + 0.2) / dur * W, Yv = q => Tp + (1 - (q - lo) / (hi - lo)) * H;
+  c.strokeStyle = 'rgba(128,128,128,.35)'; c.lineWidth = 1; c.beginPath(); c.moveTo(L, Yv(0)); c.lineTo(L + W, Yv(0)); c.stroke();
+  c.fillStyle = mute; c.textAlign = 'right'; [lo, 0, hi].forEach(q => c.fillText(fmt(q, 1), L - 6 * D, Yv(q)));
+  c.textAlign = 'center'; const step = dur > 2.5 ? 1 : 0.5; for (let t = 0; t <= dur - 0.2 + 1e-6; t += step) c.fillText(fmt(t, 1) + ' s', X(t), cv.height - 10 * D);
+  const line = (R, s0, colr, dash) => { c.setLineDash(dash ? [6 * D, 5 * D] : []); c.strokeStyle = colr; c.lineWidth = 2.2 * D; c.beginPath(); for (let i = 0; i < R.T.length; i++) { const x = X(R.T[i] - s0); i ? c.lineTo(x, Yv(R.vy[i])) : c.moveTo(x, Yv(R.vy[i])); } c.stroke(); c.setLineDash([]); };
+  line(B, sb, '#d63cbd', true); line(A, sa, '#d7261e', false);
+  const ct = v.currentTime - sa; if (ct >= -0.2 && ct <= dur) { c.strokeStyle = ink; c.lineWidth = 1.5 * D; c.beginPath(); c.moveTo(X(ct), Tp); c.lineTo(X(ct), Tp + H); c.stroke(); }
+  cv.onpointerdown = e => { const rr = cv.getBoundingClientRect(), f = ((e.clientX - rr.left) * D - L) / W; if (f < 0 || f > 1) return; v.pause(); v.currentTime = clampT(sa - 0.2 + f * dur); };
+}
+// porovnanie: dráha činky (vodorovne cm, zvislo m), zarovnaná na štart
+function chartCmpPath(cv, c, D, ink, mute) {
+  const A = S.res, B = S.cmp.res, Pd = 30 * D, H = cv.height - 2 * Pd;
+  const pts = R => { const out = [], s = R.m.iStart; for (let i = s; i < R.T.length; i++) out.push([(R.x[i] - R.x[s]) * 100, R.yd[i] - R.yd[s]]); return out; };
+  const pa = pts(A), pb = pts(B);
+  let xm = 10, y0 = 0, y1 = 0.5; for (const P2 of [pa, pb]) for (const [x, y] of P2) { xm = Math.max(xm, Math.abs(x)); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
+  const pxPerM = H / (y1 - y0), cx = cv.width / 2, wx = Math.min(cv.width / 2 - Pd, xm / 100 * pxPerM * 1.8), X = x => cx + x / xm * wx, Y = y => Pd + (1 - (y - y0) / (y1 - y0)) * H;
+  c.strokeStyle = 'rgba(128,128,128,.35)'; c.lineWidth = 1; c.beginPath(); c.moveTo(cx, Pd); c.lineTo(cx, Pd + H); c.stroke();
+  c.fillStyle = mute; c.textAlign = 'center'; c.fillText('← dozadu   ±' + fmt(xm, 0) + ' cm   dopredu →', cx, cv.height - 10 * D);
+  c.textAlign = 'right'; [y0, 0, y1].forEach(q => c.fillText(fmt(q, 2) + ' m', cv.width - 6 * D, Y(q)));
+  const line = (P2, colr, dash) => { c.setLineDash(dash ? [6 * D, 5 * D] : []); c.strokeStyle = colr; c.lineWidth = 2.5 * D; c.beginPath(); P2.forEach(([x, y], i) => i ? c.lineTo(X(x), Y(y)) : c.moveTo(X(x), Y(y))); c.stroke(); c.setLineDash([]); };
+  line(pb, '#d63cbd', true); line(pa, '#d7261e', false);
+  cv.onpointerdown = null;
 }
 $('chSel').addEventListener('change', chart);
 $('skel').addEventListener('change', draw);
@@ -1229,7 +1270,9 @@ async function projCount() {
   try { const n = (await DB.all('projects')).length; $('projBtn').textContent = 'Moje analýzy' + (n ? ' (' + n + ')' : ''); $('pickProj').textContent = n ? `Otvoriť uloženú analýzu (${n})` : ''; $('pickProj').hidden = !n; }
   catch (_) { $('projBtn').textContent = 'Moje analýzy'; }
 }
-async function openList() {
+async function openList(mode) {
+  S.listMode = mode === 'cmp' ? 'cmp' : 'open';
+  $('pTitle').textContent = S.listMode === 'cmp' ? 'Porovnať s uloženým pokusom' : 'Moje analýzy';
   $('projDlg').hidden = false; $('pList').innerHTML = '<p class="ver">Načítavam…</p>';
   let list = [];
   try { list = await DB.all('projects'); }
@@ -1247,7 +1290,7 @@ function renderList() {
     const met = [u.vmax != null ? fmt(u.vmax) + ' m/s' : '', u.ymax != null ? fmt(u.ymax) + ' m' : '', u.drop != null ? 'pokles ' + fmt(u.drop * 100, 1) + ' cm' : '', u.pmax != null ? fmt(u.pmax, 0) + ' W' : ''].filter(Boolean).join(' · ');
     return `<li data-id="${esc(p.id)}">${p.thumb ? `<img src="${esc(p.thumb)}" alt="">` : '<span class="noimg"></span>'}
       <div class="pi"><b>${esc(p.name)}</b><span>${esc(p.client || 'bez klienta')} · ${esc(fdate(p.updated))}${Cloud.user() ? (Cloud.isSynced(p.id) ? ' · ☁ v cloude' : ' · čaká na sync') : ''}</span><span>${esc(met)}</span>${p.note ? `<span class="pn">${esc(p.note)}</span>` : ''}</div>
-      <div class="pb"><button data-a="open">Otvoriť</button><button data-a="del">Vymazať</button></div></li>`;
+      <div class="pb">${S.listMode === 'cmp' ? (p.id === S.projId ? '<span class="ver">otvorená</span>' : '<button data-a="cmp" class="pri">Porovnať</button>') : '<button data-a="open">Otvoriť</button><button data-a="del">Vymazať</button>'}</div></li>`;
   }).join('');
 }
 async function openProject(id) {
@@ -1287,17 +1330,64 @@ async function delProject(id, li) {
     S.plist = S.plist.filter(q => q.id !== id); renderList(); projCount(); log('deleted', { id }); Cloud.sync();
   } catch (e) { log('delErr', { msg: String(e && e.message || e) }); }
 }
+/* ---------- porovnanie dvoch pokusov (uložený pokus cez aktuálny) ---------- */
+function analyzeProj(p) {
+  const st = p.set || {}, c = p.cal; if (!c || !p.track || p.track.length < 6) return null;
+  const r = Math.hypot(c.ex - c.cx, c.ey - c.cy), kind = KIND[st.kind] || 'A', plate = +st.plate || 450;
+  const res = P.analyze(p.track.slice().sort((a, b) => a.t - b.t), { r, cx: c.cx, cy: c.cy, dir: +st.facing || 0, plateMm: plate, fromFloor: st.floor !== false, cutoff: 12, kind, barKg: +st.barkg || 0, bodyKg: +st.bodykg || 0, heightCm: +st.hcm || 0 });
+  if (!res) return null;
+  let bres = null;
+  if (p.body) {
+    const tr = p.track, m = res.m, near = t => { let b = null, d = 0.08; for (const q of tr) { const e = Math.abs(q.t - t); if (e < d) { d = e; b = q.y; } } return b; };
+    bres = P.body(p.body, { scale: res.scale, depthK: depthK(p.W, p.H, r, plate), dir: m.dir, kind, ev: { tStart: res.T[m.iStart], tYmax: res.T[m.iYmax], tVmax: res.T[m.iVmax], tCatch: m.iCatch != null ? res.T[m.iCatch] : null }, barY: near });
+  }
+  return { res, bres };
+}
+async function cmpProject(id) {
+  try {
+    const p = await DB.get('projects', id); if (!p) return;
+    const a = analyzeProj(p);
+    if (!a) { $('pList').insertAdjacentHTML('afterbegin', '<p>Tento pokus nemá dráhu činky – najprv ho analyzuj.</p>'); return; }
+    S.cmp = Object.assign({ id, name: p.name, client: p.client || '', date: p.updated, kg: p.sum && p.sum.kg }, a);
+    $('projDlg').hidden = true; log('cmp', { id });
+    cmpUI(); draw();
+    if ($('chSel').value === 'bar' || $('chSel').value === 'body') $('chSel').value = 'cmpv';
+    chart(); $('cmpBox').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  } catch (e) { log('cmpErr', { msg: String(e && e.message || e) }); }
+}
+function cmpUI() {
+  const C = S.cmp, box = $('cmpBox');
+  $('cmpBtn').disabled = !S.res || S.busy; $('cmpClr').hidden = !C;
+  [...$('chSel').options].forEach(o => { if (o.value.startsWith('cmp')) o.hidden = !C; });
+  if (!C || !S.res) { box.innerHTML = ''; box.hidden = true; if (!C && $('chSel').value.startsWith('cmp')) $('chSel').value = 'bar'; return; }
+  const a = S.res.m, b = C.res.m, ab = S.bres && S.bres.m, bb = C.bres && C.bres.m;
+  const rows = [
+    ['Vmax', a.vmax, b.vmax, 'm/s', 1, 2], ['Ymax', a.ymax, b.ymax, 'm', 1, 2], ['Pokles pri zachytení', a.drop, b.drop, 'cm', 100, 1],
+    ['Výška zachytenia', a.catchRel, b.catchRel, '% Ymax', 1, 0], ['X1 k telu', a.x1, b.x1, 'cm', 100, 1], ['X2 od tela', a.x2, b.x2, 'cm', 100, 1],
+    ['Slučka', a.xloop, b.xloop, 'cm', 100, 1], ['Strata rýchlosti v prechode', a.vloss, b.vloss, 'm/s', 1, 2], ['Čas podsedu', a.tUnder, b.tUnder, 's', 1, 2],
+    ['Max. výkon', a.pmax, b.pmax, 'W', 1, 0], ['Rýchlosť presunu pod činku', ab && ab.vHipDown, bb && bb.vHipDown, 'm/s', 1, 2],
+    ['Uhol kolena v zachytení', ab && ab.kneeCatch, bb && bb.kneeCatch, '°', 1, 0], ['Bedro pri vystretí', ab && ab.hipExt, bb && bb.hipExt, '°', 1, 0]
+  ].filter(r => r[1] != null || r[2] != null);
+  const f = (x, k, d) => x == null ? '–' : fmt(x * k, d), df = (x, y, k, d) => { if (x == null || y == null) return ''; const q = +((x - y) * k).toFixed(d); return q === 0 ? '0' : (q > 0 ? '+' : '') + fmt(q, d); };
+  box.hidden = false;
+  box.innerHTML = `<div class="bhead">Porovnanie <span class="ver">· teraz vs. <b style="color:#d63cbd">${esc(C.name)}</b>${C.client ? ' · ' + esc(C.client) : ''} · ${esc(fdate(C.date))}</span></div>
+    <table class="btab"><thead><tr><th></th><th>Teraz</th><th style="color:#d63cbd">Porovnanie</th><th>Rozdiel</th></tr></thead><tbody>` +
+    rows.map(([n, x, y, u, k, d]) => `<tr><td>${n}</td><td>${f(x, k, d)}</td><td>${f(y, k, d)}</td><td>${df(x, y, k, d)} <span class="ver">${u}</span></td></tr>`).join('') +
+    `</tbody></table><p class="ver bnote">Na videu je dráha porovnávaného pokusu fialovou prerušovanou čiarou, zarovnaná na štart. Grafy: Porovnanie rýchlosti a dráhy.</p>`;
+}
+$('cmpBtn').addEventListener('click', () => openList('cmp'));
+$('cmpClr').addEventListener('click', () => { S.cmp = null; cmpUI(); draw(); chart(); });
 $('save').addEventListener('click', openSave);
 $('sOk').addEventListener('click', () => doSave(false));
 $('sNew').addEventListener('click', () => doSave(true));
 $('sCancel').addEventListener('click', () => { $('saveDlg').hidden = true; });
 $('saveDlg').addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.tagName === 'INPUT') { e.preventDefault(); doSave(false); } if (e.key === 'Escape') $('saveDlg').hidden = true; });
-$('projBtn').addEventListener('click', openList);
+$('projBtn').addEventListener('click', () => openList());
 $('backBtn').addEventListener('click', goHome);
-$('pickProj').addEventListener('click', openList);
+$('pickProj').addEventListener('click', () => openList());
 $('pClose').addEventListener('click', () => { $('projDlg').hidden = true; });
 $('pSearch').addEventListener('input', renderList);
-$('pList').addEventListener('click', e => { const b = e.target.closest('button[data-a]'), li = e.target.closest('li[data-id]'); if (!b || !li) return; if (b.dataset.a === 'open') openProject(li.dataset.id); else delProject(li.dataset.id, li); });
+$('pList').addEventListener('click', e => { const b = e.target.closest('button[data-a]'), li = e.target.closest('li[data-id]'); if (!b || !li) return; if (b.dataset.a === 'open') openProject(li.dataset.id); else if (b.dataset.a === 'cmp') cmpProject(li.dataset.id); else delProject(li.dataset.id, li); });
 document.addEventListener('keydown', e => { if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's' && !$('app').hidden) { e.preventDefault(); if (!$('save').disabled) openSave(); } if (e.key === 'Escape') { $('projDlg').hidden = true; } });
 // zmena po uložení = neuložené zmeny
 ['kind', 'facing', 'floor', 'plate', 'barkg', 'bodykg', 'hcm'].forEach(id => $(id).addEventListener('change', () => { if (S.proj) { S.dirty = true; saveUI(); } }));
