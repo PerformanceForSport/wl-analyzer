@@ -169,8 +169,80 @@ const P = (() => {
     return { T, x, y, yd, vx, vy, ax, ay, pw, sp, m, warn, scale };
   }
 
+
+  // ---------- telo (MediaPipe Pose): 17 bodov na snímku, súradnice v pixeloch videa ----------
+  // poradie: 0 nos, 1/2 ramená, 3/4 lakte, 5/6 zápästia, 7/8 boky, 9/10 kolená, 11/12 členky, 13/14 päty, 15/16 špičky (nepárne = ľavá strana)
+  const JN = 17;
+  const deg = r => r * 180 / Math.PI;
+  // B = {F: [{t, p: [[x, y, vis] ×17] | null}]}
+  // o = {scale (m/px v rovine kotúča), depthK (telo ďalej od kamery ako kotúč), cutoff, dir, ev: {tStart, tYmax, tCatch, tVmax}, barY(t) → y px stredu kotúča}
+  function body(B, o) {
+    o = o || {};
+    const F = (B && B.F || []).filter(f => f && f.p && f.p.length >= JN);
+    if (F.length < 6) return null;
+    let vl = 0, vr = 0, toe = 0;
+    for (const f of F) { const p = f.p; vl += p[1][2] + p[7][2] + p[9][2] + p[11][2]; vr += p[2][2] + p[8][2] + p[10][2] + p[12][2]; }
+    const o1 = vl >= vr ? 0 : 1, J = { sh: 1 + o1, el: 3 + o1, wr: 5 + o1, hip: 7 + o1, kn: 9 + o1, an: 11 + o1, he: 13 + o1, to: 15 + o1 };
+    for (const f of F) toe += f.p[J.to][0] - f.p[J.he][0];
+    const dir = Math.abs(toe) / F.length > 2 ? Math.sign(toe) : (o.dir || 1);
+    const t = F.map(f => f.t), dts = [];
+    for (let i = 1; i < t.length; i++) if (t[i] - t[i - 1] > 1e-5) dts.push(t[i] - t[i - 1]);
+    if (!dts.length) return null;
+    const dt = Math.max(1 / 1000, median(dts)), fs = 1 / dt, fc = Math.min(o.cutoff || 8, 0.33 * fs);
+    const raw = []; for (let j = 0; j < JN; j++) { raw.push(F.map(f => f.p[j][0])); raw.push(F.map(f => f.p[j][1])); }
+    const { T, out } = resample(t, raw, dt);
+    const n = T.length, X = [], Y = [];
+    for (let j = 0; j < JN; j++) { X.push(filtfilt(out[2 * j], fs, fc)); Y.push(filtfilt(out[2 * j + 1], fs, fc)); }
+    const tilt = (a, b, i) => deg(Math.atan2((X[a][i] - X[b][i]) * dir, Y[b][i] - Y[a][i])); // sklon úsečky b→a od zvislice, dopredu kladne
+    const knee = new Float64Array(n), hip = new Float64Array(n), trunk = new Float64Array(n), shin = new Float64Array(n), elbow = new Float64Array(n);
+    for (let i = 0; i < n; i++) {
+      trunk[i] = tilt(J.sh, J.hip, i);          // trup od zvislice (+ = predklon)
+      shin[i] = tilt(J.kn, J.an, i);            // holeň od zvislice (+ = kolená vpredu)
+      const th = tilt(J.hip, J.kn, i);          // stehno (koleno → bok)
+      hip[i] = 180 - trunk[i] + th;             // uhol v bedrovom kĺbe (180 = vystretý, viac = záklon)
+      knee[i] = 180 - shin[i] + th;             // uhol v kolene (180 = vystreté)
+      const ax = X[J.sh][i] - X[J.el][i], ay = Y[J.sh][i] - Y[J.el][i], bx = X[J.wr][i] - X[J.el][i], by = Y[J.wr][i] - Y[J.el][i];
+      elbow[i] = deg(Math.acos(Math.max(-1, Math.min(1, (ax * bx + ay * by) / (Math.hypot(ax, ay) * Math.hypot(bx, by) || 1)))));
+    }
+    const k = (o.scale || 0) * (o.depthK || 1);
+    const hy = new Float64Array(n); for (let i = 0; i < n; i++) hy[i] = (Y[J.an][0] - Y[J.hip][i]) * k; // výška boku nad členkom (m)
+    const hvy = deriv(hy, dt);
+    const at = tt => tt == null ? null : Math.max(0, Math.min(n - 1, Math.round((tt - T[0]) / dt)));
+    const ev = o.ev || {}, m = { side: o1 ? 'R' : 'L', dir, fs, fc, n }, warn = [];
+    const iS = at(ev.tStart) ?? 0, iY = at(ev.tYmax) ?? n - 1;
+    // prechod činky cez koleno (stred kotúča nad kolenom)
+    let iK = null;
+    if (o.barY) for (let i = iS; i <= iY; i++) { const by = o.barY(T[i]); if (by != null && by <= Y[J.kn][i]) { iK = i; break; } }
+    // plné vystretie: najväčší uhol v bedre v 2. ťahu
+    let iE = null;
+    if (iY > iS) iE = argmax(hip, iK != null ? iK : iS, iY);
+    const iC = at(ev.tCatch);
+    const pick = i => i == null ? null : { t: T[i], i, knee: knee[i], hip: hip[i], trunk: trunk[i], shin: shin[i], elbow: elbow[i] };
+    m.ph = { start: pick(iS), kneePass: pick(iK), ext: pick(iE), catch: pick(iC) };
+    if (iE != null && iC != null && iC > iE) {
+      m.tTurn = T[iC] - T[iE];
+      if (k > 0) { let mn = 0, im = iE; for (let i = iE; i <= Math.min(n - 1, iC + 2); i++) if (hvy[i] < mn) { mn = hvy[i]; im = i; } m.vHipDown = -mn; m.iHipDown = im; }
+      m.kneeCatch = knee[argmin(knee, iC, Math.min(n - 1, iC + Math.round(0.4 / dt)))];
+    }
+    if (iE != null) {
+      m.hipExt = hip[iE]; m.kneeExt = knee[argmax(knee, iK != null ? iK : iS, iY)];
+      const iV = at(ev.tVmax), eEnd = Math.min(iE, iV != null ? iV : iE) - Math.round(0.08 / dt);
+      let me = 180, ie = iS; for (let i = iK != null ? iK : iS; i <= eEnd; i++) if (elbow[i] < me) { me = elbow[i]; ie = i; }
+      m.elbowMin = me; m.iElbow = ie;
+    }
+    if (iK != null) m.trunkRise = trunk[iK] - trunk[iS];
+    const kind = o.kind || 'A';
+    if (kind === 'A' || kind === 'B') {
+      if (m.trunkRise != null && m.trunkRise > 12) warn.push({ key: 'hips', i: iK, body: 1, text: `Boky stúpajú rýchlejšie ako ramená: trup sa v 1. ťahu sklopil o ${fmt(m.trunkRise, 0)}° (prah 12°)` });
+      // lakeť: na videu zboku ho často zakrýva kotúč → bez automatického upozornenia (falošné poplachy)
+      if (m.hipExt != null && m.hipExt < 170) warn.push({ key: 'ext', i: iE, body: 1, text: `Neúplné vystretie v bedrách: ${fmt(m.hipExt, 0)}° (prah 170°)` });
+      if (m.kneeExt != null && m.kneeExt < 160) warn.push({ key: 'kext', i: iE, body: 1, text: `Neúplné vystretie kolien: ${fmt(m.kneeExt, 0)}° (prah 160°)` });
+    }
+    return { T, X, Y, J, knee, hip, trunk, shin, elbow, hy, hvy, m, warn, dt };
+  }
+
   function fmt(v, d = 2) { return v == null || !isFinite(v) ? '–' : v.toFixed(d).replace('.', ','); }
 
-  return { analyze, filtfilt, resample, median, fmt };
+  return { analyze, body, filtfilt, resample, median, fmt };
 })();
 if (typeof module !== 'undefined') module.exports = P;

@@ -26,6 +26,7 @@ Všetko sa počíta v zariadení a aplikácia funguje aj offline. Videá idú na
 
 ## Licencie
 Strih videa používa [ffmpeg.wasm](https://github.com/ffmpegwasm/ffmpeg.wasm) (`docs/ffmpeg/`): `@ffmpeg/ffmpeg` je pod licenciou MIT, `@ffmpeg/core` (FFmpeg skompilovaný do WebAssembly) pod GPL-2.0-or-later; zdrojový kód je na odkaze vyššie. Knižnica sa načíta až pri strihu ako samostatný súbor.
+Sledovanie tela používa [MediaPipe Pose](https://github.com/google-ai-edge/mediapipe) 0.5 (`docs/pose/`, Apache-2.0) – model beží v zariadení.
 Synchronizácia používa [supabase-js](https://github.com/supabase/supabase-js) 2.119.2 (`docs/vendor/supabase.js`, MIT).
 
 ## Vývoj

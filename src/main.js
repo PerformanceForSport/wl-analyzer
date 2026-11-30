@@ -8,7 +8,7 @@ const S = { tin: 0, tout: 0, loupe: null, W: 0, H: 0, k: 1, cal: null, track: []
 const fmt = P.fmt;
 
 /* ---------- diagnostický záznam (ukladá sa do databázy artefaktu, číta ho Claude) ---------- */
-const VER = '0.3.3';
+const VER = '0.4.0';
 const SID = new Date().toISOString().slice(0, 19).replace(/[-:T]/g, '') + '-' + Math.random().toString(36).slice(2, 6);
 const LOG = []; let logDirty = false, dbDoc = null, flushing = false;
 function log(ev, data) {
@@ -68,6 +68,7 @@ function ui() {
   $('rerun').hidden = S.mode !== 'fix' || S.busy;
   $('calib').disabled = S.busy; $('nextc').hidden = !(S.cands && S.cands.length > 1) || S.busy || S.mode !== 'ready'; $('manual').disabled = S.busy;
   $('prog').hidden = !S.busy;
+  $('bodyRun').disabled = S.busy || !S.W;
   if ($('save')) saveUI();
   if ($('retrim')) $('retrim').hidden = !S.orig || S.busy;
   if (S.W) trimUI();
@@ -87,7 +88,7 @@ function goHome() {
   if (S.busy) { S.stop = true; if (S.fin) S.fin(); }
   v.pause(); v.removeAttribute('src'); v.load();
   if (S.url) { URL.revokeObjectURL(S.url); S.url = null; }
-  Object.assign(S, { file: null, orig: null, proj: null, projId: null, pending: null, cal: null, track: [], res: null, draw: [], tmp: [], cands: [], dirty: false, phase: 'trim' });
+  Object.assign(S, { file: null, orig: null, proj: null, projId: null, pending: null, cal: null, track: [], res: null, draw: [], tmp: [], cands: [], dirty: false, phase: 'trim', body: null, bres: null });
   document.body.classList.remove('trimming');
   $('app').hidden = true; $('pick').hidden = false; b.hidden = true;
   $('fname').textContent = ''; $('file').value = '';
@@ -110,7 +111,7 @@ function loadFile(f, proj, opt) {
   saveUI();
   if (S.url) URL.revokeObjectURL(S.url);
   S.url = URL.createObjectURL(f);
-  Object.assign(S, { cal: null, track: [], res: null, draw: [], tmp: [] });
+  Object.assign(S, { cal: null, track: [], res: null, draw: [], tmp: [], body: null, bres: null });
   v.src = S.url; v.load();
   $('pick').hidden = true; $('app').hidden = false; stepsUI();
   setMode('calib1'); metrics();
@@ -632,20 +633,103 @@ async function analyzeFrom(t0, start) {
   if (nfr) $('diag').textContent = $('diag').textContent.replace(/ · analýza:.*$/, '') + ` · analýza: ${nfr} snímok, ${fmt(ms / nfr, 0)} ms/snímka`;
   await seekTo(t0 + 0.0005); refresh();
 }
-$('run').addEventListener('click', () => { if (S.cal) { S.track = []; analyzeFrom(S.cal.t, { x: S.cal.cx, y: S.cal.cy }); } });
+$('run').addEventListener('click', async () => {
+  if (!S.cal) return;
+  S.track = []; S.body = null; S.bres = null;
+  await analyzeFrom(S.cal.t, { x: S.cal.cx, y: S.cal.cy });
+  if ($('bodyOn').checked && S.res && !S.stop) trackBody();
+});
 $('stop').addEventListener('click', () => { S.stop = true; if (S.fin) S.fin(); });
 $('rerun').addEventListener('click', () => {
   const i = nearestIdx(v.currentTime); if (i < 0) return;
   const q = S.track[i]; analyzeFrom(q.t, { x: q.x, y: q.y });
 });
 
+/* ---------- telo vzpierača (MediaPipe Pose, beží v zariadení) ---------- */
+const JI = [0, 11, 12, 13, 14, 15, 16, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32];
+let poseP = null;
+function getPose(status) {
+  return poseP || (poseP = (async () => {
+    status('Načítavam model postavy (prvýkrát asi 11 MB, potom je v zariadení)…');
+    if (!window.Pose) await loadScript('pose/pose.js');
+    const ps = new Pose({ locateFile: f => 'pose/' + f });
+    ps.setOptions({ modelComplexity: 1, smoothLandmarks: false, enableSegmentation: false, minDetectionConfidence: 0.5, minTrackingConfidence: 0.5 });
+    await ps.initialize();
+    return ps;
+  })().catch(e => { poseP = null; throw e; }));
+}
+async function trackBody() {
+  if (S.busy || !S.W) return;
+  const t0 = S.res ? Math.max(S.tin, S.res.T[0] - 0.2) : S.tin, t1 = S.tout;
+  const gen = S.gen;
+  S.busy = true; S.stop = false; ui();
+  const bar = $('prog').firstElementChild; bar.style.width = '0%';
+  let ps;
+  try { ps = await getPose(t => { $('hint').textContent = t; }); }
+  catch (e) {
+    S.busy = false; ui(); log('poseErr', { msg: String(e && e.message || e) });
+    $('hint').textContent = 'Model postavy sa nepodarilo načítať (' + (e && e.message || e) + '). Sledovanie tela funguje v aplikácii performanceforsport.github.io/wl-analyzer a potrebuje pri prvom použití internet.';
+    return;
+  }
+  const fs = S.res ? S.res.m.fs : 30, step = 1 / Math.min(30, Math.max(10, fs)), N = Math.floor((t1 - t0) / step) + 1;
+  const bc = document.createElement('canvas'), kk = Math.min(1, 720 / Math.max(S.W, S.H));
+  bc.width = Math.round(S.W * kk); bc.height = Math.round(S.H * kk);
+  const bx = bc.getContext('2d');
+  let res = null; ps.onResults(r => { res = r; });
+  const F = []; let miss = 0; const a = performance.now();
+  log('body', { t0, t1, N, step });
+  try {
+    for (let i = 0; i < N && !S.stop && gen === S.gen; i++) {
+      const t = t0 + i * step;
+      await seekTo(t + 0.0005);
+      bx.drawImage(v, 0, 0, bc.width, bc.height); res = null;
+      await ps.send({ image: bc });
+      const L = res && res.poseLandmarks;
+      F.push({ t: +t.toFixed(4), p: L ? JI.map(j => [Math.round(L[j].x * S.W), Math.round(L[j].y * S.H), +(L[j].visibility || 0).toFixed(2)]) : null });
+      if (!L) miss++;
+      bar.style.width = (100 * (i + 1) / N).toFixed(1) + '%';
+      $('hint').textContent = `Sledujem telo… ${i + 1}/${N} snímok · ${fmt((performance.now() - a) / (i + 1), 0)} ms/snímka`;
+    }
+  } catch (e) { log('poseErr', { msg: String(e && e.message || e) }); $('hint').textContent = 'Chyba pri sledovaní tela: ' + (e && e.message || e); }
+  S.busy = false;
+  if (gen !== S.gen) return;
+  const ms = (performance.now() - a) / Math.max(1, F.length);
+  log('bodyDone', { n: F.length, miss, ms });
+  if (F.length - miss >= 6) {
+    S.body = { v: 1, step, F };
+    compute(); setMode('view');
+    $('hint').textContent = `Hotovo: činka aj telo. Kostra a uhly sú na videu, uhly v grafe (Graf: Telo).${miss ? ' Na ' + miss + ' snímkach sa postava nenašla.' : ''}`;
+    $('diag').textContent = $('diag').textContent.replace(/ · telo:.*$/, '') + ` · telo: ${F.length} snímok, ${fmt(ms, 0)} ms/snímka`;
+  } else { ui(); $('hint').textContent = 'Postava sa na videu nenašla. Vzpierač musí byť celý v zábere, zboku.'; }
+  await seekTo((S.res ? S.res.T[0] : S.tin) + 0.0005); refresh();
+}
+$('bodyRun').addEventListener('click', () => trackBody());
+// telo je ďalej od kamery ako kotúč → dĺžky na tele väčšie, ako ukazuje mierka kotúča
+function depthK() {
+  const r = calR(); if (!(r > 3)) return 1;
+  const f = Math.max(S.W, S.H) / 2 / Math.tan(35 * Math.PI / 180); // telefón ≈ 70° zorný uhol na dlhšej strane
+  const D = f * ((+$('plate').value || 450) / 1000) / (2 * r);
+  return Math.min(1.4, Math.max(1, (D + 0.55) / D));
+}
+function barYAt(t) {
+  const tr = S.track; if (tr.length < 2) return null;
+  const i = nearestIdx(t); return Math.abs(tr[i].t - t) < 0.08 ? tr[i].y : null;
+}
+
 /* ---------- výpočet ---------- */
 function compute() {
-  if (!S.cal || S.track.length < 6) { S.res = null; metrics(); chart(); return; }
+  if (!S.cal || S.track.length < 6) { S.res = null; S.bres = null; metrics(); chart(); return; }
   const tr = S.track.slice().sort((a, b) => a.t - b.t);
   log('compute', { n: tr.length, cal: !!S.cal });
   S.res = P.analyze(tr, { r: calR(), cx: S.cal.cx, cy: S.cal.cy, dir: +$('facing').value, plateMm: +$('plate').value || 450, fromFloor: $('floor').checked, cutoff: 12, kind: KIND[$('kind').value], barKg: +$('barkg').value || 0, bodyKg: +$('bodykg').value || 0, heightCm: +$('hcm').value || 0 });
   if (S.res) log('res', { kg: +$('barkg').value || 0, pmax: S.res.m.pmax, vmax: S.res.m.vmax, ymax: S.res.m.ymax, fs: S.res.m.fs, drop: S.res.m.drop, warn: S.res.warn.length });
+  S.bres = null;
+  if (S.body) {
+    const R = S.res, m = R && R.m;
+    S.bres = P.body(S.body, { scale: R ? R.scale : (S.cal && calR() > 3 ? (+$('plate').value || 450) / 1000 / (2 * calR()) : 0), depthK: depthK(), dir: m ? m.dir : 1, kind: KIND[$('kind').value],
+      ev: R ? { tStart: R.T[m.iStart], tYmax: R.T[m.iYmax], tVmax: R.T[m.iVmax], tCatch: m.iCatch != null ? R.T[m.iCatch] : null } : {}, barY: barYAt });
+    if (S.bres && R) R.warn = R.warn.filter(w => !w.body).concat(S.bres.warn.map(w => Object.assign({}, w, { t: S.bres.T[w.i] })));
+  }
   if (S.proj && S.res) S.dirty = true;
   metrics(); chart(); draw();
 }
@@ -709,13 +793,29 @@ function metrics() {
   if (m.dipRel != null) h += card('Hĺbka podrepu / výška', fmt(m.dipRel, 1), '%', 'prax: 8–12 %');
   if (+$('facing').value === 0) h += card('Smer vzpierača', m.dirAuto ? (m.dir > 0 ? 'doprava' : 'doľava') : '?', '', m.dirAuto ? 'určené automaticky' : 'nedá sa určiť – vyber ručne');
   h += card('Snímková frekvencia', fmt(m.fs, 0), 'fps', m.fs < 50 ? 'málo na ťah a podsed' : 'filter ' + fmt(m.fc, 0) + ' Hz');
-  box.innerHTML = h;
+  box.innerHTML = h + bodyHTML();
   const W = S.res.warn;
   wl.innerHTML = W.length ? W.map((w, i) => `<li data-i="${i}">⚠︎ ${w.text} · ukáž snímku</li>`).join('') : '<li class="ok">Žiadne upozornenie podľa predvolených prahov.</li>';
 }
+function bodyHTML() {
+  const B = S.bres; if (!B) return S.body ? '' : (S.res ? '<div class="m bodyhint"><div class="l">Telo</div><div class="r">Kostra, uhly a presun pod činku: stlač Sledovať telo.</div></div>' : '');
+  const m = B.m, g = x => x == null ? '–' : fmt(x, 0) + '°';
+  let h = '<div class="bhead">Telo vzpierača <span class="ver">(' + (m.side === 'L' ? 'ľavá' : 'pravá') + ' strana ku kamere)</span></div>';
+  if (m.tTurn != null) h += card('Čas od vystretia po zachytenie', fmt(m.tTurn, 2), 's', 'kým činka po poklese zastaví');
+  if (m.vHipDown != null) h += card('Rýchlosť presunu pod činku', fmt(m.vHipDown), 'm/s', 'max. rýchlosť bokov nadol');
+  if (m.kneeCatch != null) h += card('Uhol kolena v zachytení', g(m.kneeCatch), '', 'menej = hlbší podsed');
+  if (m.hipExt != null) h += card('Bedro pri plnom vystretí', g(m.hipExt), '', 'nad 180° = záklon');
+  if (m.trunkRise != null) h += card('Sklopenie trupu v 1. ťahu', fmt(m.trunkRise, 0), '°', 'kladné = boky idú hore rýchlejšie');
+  const ph = [['Štart', m.ph.start], ['Činka pri kolenách', m.ph.kneePass], ['Plné vystretie', m.ph.ext], ['Zachytenie', m.ph.catch]].filter(x => x[1]);
+  if (ph.length) h += '<table class="btab"><thead><tr><th>Fáza</th><th>Koleno</th><th>Bedro</th><th>Trup</th><th>Holeň</th></tr></thead><tbody>' +
+    ph.map(([n, q]) => `<tr data-t="${q.t}"><td>${n}</td><td>${g(q.knee)}</td><td>${g(q.hip)}</td><td>${fmt(q.trunk, 0)}°</td><td>${fmt(q.shin, 0)}°</td></tr>`).join('') + '</tbody></table>' +
+    '<p class="ver bnote">Uhly v rovine videa. Trup a holeň: sklon od zvislice, kladné = dopredu. Ťukni na riadok a ukáže snímku. Telo sa počíta modelom MediaPipe Pose, uhly sú približné (±5–10°), najmä keď kolená zakrýva kotúč. Porovnávaj hlavne pokusy toho istého vzpierača.</p>';
+  return h;
+}
+$('mets').addEventListener('click', e => { const tr = e.target.closest('tr[data-t]'); if (!tr) return; v.pause(); v.currentTime = +tr.dataset.t + 0.0005; stage.scrollIntoView({ behavior: 'smooth', block: 'center' }); });
 $('warn').addEventListener('click', e => {
   const li = e.target.closest('li[data-i]'); if (!li || !S.res) return;
-  const w = S.res.warn[+li.dataset.i]; v.pause(); v.currentTime = S.res.T[w.i] + 0.0005;
+  const w = S.res.warn[+li.dataset.i]; v.pause(); v.currentTime = (w.t != null ? w.t : S.res.T[w.i]) + 0.0005;
   stage.scrollIntoView({ behavior: 'smooth', block: 'center' });
 });
 $('copy').addEventListener('click', async () => {
@@ -793,9 +893,29 @@ function draw() {
     if (r > 3) { c.beginPath(); c.arc(cal.cx * s, cal.cy * s, r * s, 0, 7); c.stroke(); c.beginPath(); c.arc(cal.ex * s, cal.ey * s, 7 * D, 0, 7); c.fill(); }
     c.beginPath(); c.arc(cal.cx * s, cal.cy * s, 7 * D, 0, 7); c.fill();
   }
+  if (S.bres && $('skel').checked) skeleton(c, s, D);
   for (const d of S.draw) shape(c, d, s, false);
   if (S.tmp.length) shape(c, { type: S.mode, pts: S.tmp }, s, true);
   if (S.loupe) loupe(c, S.loupe, s, D);
+}
+// kostra vzpierača na aktuálnej snímke + uhly
+function skeleton(c, s, D) {
+  const B = S.bres, i = Math.round((v.currentTime - B.T[0]) / B.dt);
+  if (i < 0 || i >= B.T.length) return;
+  const X = j => B.X[j][i] * s, Y = j => B.Y[j][i] * s, J = B.J, far = j => j % 2 ? j + 1 : j - 1;
+  const segs = [[J.sh, J.el], [J.el, J.wr], [J.sh, J.hip], [J.hip, J.kn], [J.kn, J.an], [J.an, J.he], [J.he, J.to], [J.an, J.to]];
+  c.lineCap = 'round';
+  c.strokeStyle = 'rgba(255,255,255,.35)'; c.lineWidth = 2 * D;
+  for (const [a, b] of segs) { c.beginPath(); c.moveTo(X(far(a)), Y(far(a))); c.lineTo(X(far(b)), Y(far(b))); c.stroke(); }
+  c.strokeStyle = 'rgba(0,0,0,.5)'; c.lineWidth = 6 * D;
+  for (const [a, b] of segs) { c.beginPath(); c.moveTo(X(a), Y(a)); c.lineTo(X(b), Y(b)); c.stroke(); }
+  c.strokeStyle = '#3ddc84'; c.lineWidth = 3 * D;
+  for (const [a, b] of segs) { c.beginPath(); c.moveTo(X(a), Y(a)); c.lineTo(X(b), Y(b)); c.stroke(); }
+  c.fillStyle = '#fff'; for (const j of [J.sh, J.el, J.wr, J.hip, J.kn, J.an]) { c.beginPath(); c.arc(X(j), Y(j), 4 * D, 0, 7); c.fill(); }
+  const dir = B.m.dir, side = 14 * D * -dir;
+  label(c, 'koleno ' + fmt(B.knee[i], 0) + '°', X(J.kn) + (dir > 0 ? -110 * D : 14 * D), Y(J.kn) - 10 * D);
+  label(c, 'bedro ' + fmt(B.hip[i], 0) + '°', X(J.hip) + (dir > 0 ? -100 * D : 14 * D), Y(J.hip) - 10 * D);
+  label(c, 'trup ' + fmt(B.trunk[i], 0) + '°', X(J.sh) + side - (dir > 0 ? 80 * D : 0), Y(J.sh) - 30 * D);
 }
 // lupa: 3× zväčšené okolie bodu, ktorý práve ťaháš
 function loupe(c, p, s, D) {
@@ -821,6 +941,9 @@ function chart() {
   c.clearRect(0, 0, cv.width, cv.height);
   c.font = `${12 * D}px Inter, system-ui, sans-serif`; c.textBaseline = 'middle';
   if (!S.res) { c.fillStyle = mute; c.fillText('Graf sa zobrazí po analýze.', 16 * D, cv.height / 2); return; }
+  const bodyMode = $('chSel').value === 'body';
+  $('legBar').hidden = bodyMode; $('legBody').hidden = !bodyMode;
+  if (bodyMode) return chartBody(cv, c, D, ink, mute);
   const R = S.res, T = R.T, n = T.length, L = 44 * D, Rr = 44 * D, Tp = 16 * D, B = 24 * D, W = cv.width - L - Rr, H = cv.height - Tp - B;
   const t0 = T[0], t1 = T[n - 1], X = t => L + (t - t0) / ((t1 - t0) || 1) * W;
   let vlo = 0, vhi = 0.5, ylo = Infinity, yhi = -Infinity;
@@ -846,6 +969,28 @@ function chart() {
   const ct = v.currentTime; if (ct >= t0 && ct <= t1) { c.strokeStyle = ink; c.lineWidth = 1.5 * D; c.beginPath(); c.moveTo(X(ct), Tp); c.lineTo(X(ct), Tp + H); c.stroke(); }
   cv.onpointerdown = e => { const rr = cv.getBoundingClientRect(), f = ((e.clientX - rr.left) * D - L) / W; if (f < 0 || f > 1) return; v.pause(); v.currentTime = t0 + f * (t1 - t0); };
 }
+function chartBody(cv, c, D, ink, mute) {
+  const B = S.bres;
+  if (!B) { c.fillStyle = mute; c.textAlign = 'left'; c.fillText(S.body ? 'Uhly tela sa nedajú vypočítať.' : 'Uhly tela sa zobrazia po Sledovať telo.', 16 * D, cv.height / 2); return; }
+  const T = B.T, n = T.length, L = 44 * D, Rr = 20 * D, Tp = 16 * D, Bm = 24 * D, W = cv.width - L - Rr, H = cv.height - Tp - Bm;
+  const t0 = S.res.T[0], t1 = Math.max(S.res.T[S.res.T.length - 1], T[n - 1]), X = t => L + (t - t0) / ((t1 - t0) || 1) * W;
+  const lo = -30, hi = 210, Yd = q => Tp + (1 - (q - lo) / (hi - lo)) * H;
+  c.strokeStyle = 'rgba(128,128,128,.3)'; c.lineWidth = 1; c.fillStyle = mute; c.textAlign = 'right';
+  for (const q of [0, 90, 180]) { c.beginPath(); c.moveTo(L, Yd(q)); c.lineTo(L + W, Yd(q)); c.stroke(); c.fillText(q + '°', L - 6 * D, Yd(q)); }
+  c.textAlign = 'center';
+  const step = (t1 - t0) > 2.5 ? 1 : (t1 - t0) > 1 ? 0.5 : 0.2;
+  for (let t = 0; t <= t1 - t0 + 1e-6; t += step) c.fillText(fmt(t, 1) + ' s', X(t0 + t), cv.height - 10 * D);
+  const ph = B.m.ph, marks = [['štart', ph.start], ['kolená', ph.kneePass], ['vystretie', ph.ext], ['zachytenie', ph.catch]].filter(x => x[1]);
+  c.setLineDash([3 * D, 4 * D]); c.strokeStyle = 'rgba(128,128,128,.6)';
+  marks.forEach(([nm, q], k) => { const x = X(q.t); c.beginPath(); c.moveTo(x, Tp); c.lineTo(x, Tp + H); c.stroke(); c.fillStyle = mute; const right = x + c.measureText(nm).width + 6 * D > L + W; c.textAlign = right ? 'right' : 'left'; c.fillText(nm, right ? x - 3 * D : x + 3 * D, Tp + 6 * D + (k % 2) * 13 * D); });
+  c.setLineDash([]);
+  const line = (arr, colr) => { c.strokeStyle = colr; c.lineWidth = 2 * D; c.beginPath(); for (let i = 0; i < n; i++) i ? c.lineTo(X(T[i]), Yd(arr[i])) : c.moveTo(X(T[i]), Yd(arr[i])); c.stroke(); };
+  line(B.knee, '#2e9e5b'); line(B.hip, '#e07b00'); line(B.trunk, '#8a4fd6');
+  const ct = v.currentTime; if (ct >= t0 && ct <= t1) { c.strokeStyle = ink; c.lineWidth = 1.5 * D; c.beginPath(); c.moveTo(X(ct), Tp); c.lineTo(X(ct), Tp + H); c.stroke(); }
+  cv.onpointerdown = e => { const rr = cv.getBoundingClientRect(), f = ((e.clientX - rr.left) * D - L) / W; if (f < 0 || f > 1) return; v.pause(); v.currentTime = t0 + f * (t1 - t0); };
+}
+$('chSel').addEventListener('change', chart);
+$('skel').addEventListener('change', draw);
 window.addEventListener('resize', fit);
 /* ---------- uložené analýzy (v tomto zariadení: IndexedDB, video a dáta zvlášť) ---------- */
 const newId = p => p + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
@@ -1027,7 +1172,7 @@ function cloudUI() {
   else $('cMsg').textContent = st && !/Synchroniz/.test(st) ? st : '';
 }
 const KIND_NAME = { trh: 'Trh', prem: 'Prem', vytah: 'Výťah', nadhod: 'Nadhod', drep: 'Drep', pozdvih: 'Pozdvih' };
-const SETTINGS = ['kind', 'facing', 'floor', 'plate', 'barkg', 'bodykg', 'hcm', 'arate', 'prate'];
+const SETTINGS = ['kind', 'facing', 'floor', 'plate', 'barkg', 'bodykg', 'hcm', 'arate', 'prate', 'bodyOn'];
 const getSet = () => Object.fromEntries(SETTINGS.map(id => [id, $(id).type === 'checkbox' ? $(id).checked : $(id).value]));
 const setSet = o => { for (const id of SETTINGS) if (o && id in o) { if ($(id).type === 'checkbox') $(id).checked = !!o[id]; else $(id).value = o[id]; } };
 const fdate = t => new Date(t).toLocaleDateString('sk-SK', { day: 'numeric', month: 'numeric', year: 'numeric' });
@@ -1058,7 +1203,7 @@ async function doSave(asNew) {
   const proj = {
     id: old ? old.id : newId('p'), videoId: S.videoId, name, client, note,
     created: old ? old.created : Date.now(), updated: Date.now(), ver: VER,
-    set: getSet(), tin: S.tin, tout: S.tout, cal: S.cal, track: S.track, draw: S.draw,
+    set: getSet(), tin: S.tin, tout: S.tout, cal: S.cal, track: S.track, draw: S.draw, body: S.body || null,
     file: { name: S.file && S.file.name || '', size: S.file && S.file.size || 0, type: S.file && S.file.type || '' },
     W: S.W, H: S.H, dur: v.duration, thumb: thumb(),
     sum: { kind: $('kind').value, kg: +$('barkg').value || 0, vmax: m.vmax, ymax: m.ymax, drop: m.drop, pmax: m.pmax, fs: m.fs, warn: S.res.warn.length }
@@ -1123,7 +1268,7 @@ async function openProject(id) {
 function restoreProject(p) {
   S.pending = null;
   S.tin = p.tin || 0; S.tout = p.tout || v.duration; trimUI();
-  S.cal = p.cal; S.track = p.track || []; S.draw = p.draw || []; S.cands = [];
+  S.cal = p.cal; S.track = p.track || []; S.draw = p.draw || []; S.cands = []; S.body = p.body || null;
   S.proj = p; S.projId = p.id; S.dirty = false; S.videoStored = true;
   compute(); S.dirty = false; setMode(S.track.length ? 'view' : 'ready');
   $('hint').textContent = `Otvorená analýza: ${p.name}${p.client ? ' · ' + p.client : ''} (${fdate(p.updated)}).`;
