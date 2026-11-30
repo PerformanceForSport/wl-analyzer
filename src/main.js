@@ -8,7 +8,7 @@ const S = { tin: 0, tout: 0, loupe: null, W: 0, H: 0, k: 1, cal: null, track: []
 const fmt = P.fmt;
 
 /* ---------- diagnostický záznam (ukladá sa do databázy artefaktu, číta ho Claude) ---------- */
-const VER = '0.4.3';
+const VER = '0.4.4';
 const SID = new Date().toISOString().slice(0, 19).replace(/[-:T]/g, '') + '-' + Math.random().toString(36).slice(2, 6);
 const LOG = []; let logDirty = false, dbDoc = null, flushing = false;
 function log(ev, data) {
@@ -746,7 +746,63 @@ function spAt(t) {
   const i = Math.max(0, Math.min(R.T.length - 1, Math.round((t - R.T[0]) / R.m.dt)));
   return R.sp[i];
 }
-const card = (l, val, unit, ref) => `<div class="m"><div class="l">${l}</div><div class="v">${val}<small>${unit}</small></div>${ref ? `<div class="r">${ref}</div>` : ''}</div>`;
+// vysvetlivky k metrikám (ťuknutie na „i“ v rohu karty)
+const INFO = [
+  [['Max. rýchlosť (Vmax)', 'Max. rýchlosť činky'], 'Najvyššia rýchlosť činky smerom hore počas ťahu. Ukazuje, ako výbušne vzpierač zrýchli činku v 2. ťahu – čím vyššia pri rovnakej váhe, tým viac „rezervy“ na podsed.', 'Vertikálna rýchlosť stredu kotúča, maximum od štartu po Ymax.'],
+  [['Max. výška (Ymax)'], 'Najvyšší bod, kam činka vyletí po ťahu (prvý vrchol, nie neskoršie vstávanie z drepu). Nad zemou, ak štartuje zo zeme; inak od štartovej polohy.', 'Výška stredu kotúča v najvyššom bode po ťahu.'],
+  [['Strata rýchlosti v prechode', 'Plynulý ťah'], 'O koľko činka spomalí v prechode (keď kolená idú späť pod činku medzi 1. a 2. ťahom). Ideál je plynulé zrýchľovanie bez poklesu.', 'Najväčší pokles vertikálnej rýchlosti pred Vmax.'],
+  [['Rýchlosť na konci 1. ťahu'], 'Rýchlosť činky tesne pred prechodom a jej podiel z Vmax. Ukazuje, koľko rýchlosti si vzpierač vybuduje v 1. ťahu a koľko pridá v 2. ťahu.', 'Rýchlosť na začiatku poklesu v prechode; ak rýchlosť neklesla, nezobrazí sa.'],
+  [['X1 k telu', 'Činka k telu v 1. ťahu'], 'Ako ďaleko sa činka v 1. ťahu presunie vodorovne k vzpieračovi (dozadu) od štartovej polohy. Malá hodnota = činka ide rovno hore alebo od tela.', 'Najzadnejšia poloha činky medzi štartom a Vmax voči štartu.'],
+  [['X2 od tela', 'Činka od tela v 2. ťahu'], 'Ako ďaleko činka odíde vodorovne dopredu v 2. ťahu (po kontakte s bokmi). Veľká hodnota = činka „odskočí“ od tela a letí dopredu.', 'Najprednejšia poloha (do Ymax) mínus najzadnejšia poloha v 1. ťahu.'],
+  [['Trvanie ťahu'], 'Čas od odlepenia činky po moment najvyššej rýchlosti. Kratší čas pri rovnakej váhe = rýchlejší, výbušnejší ťah.', 'Čas Vmax – čas štartu.'],
+  [['Pokles pri zachytení', 'Pokles pod činku'], 'O koľko činka klesne z najvyššieho bodu, kým ju vzpierač zachytí. Veľký pokles = činka padá na vzpierača, podsed je neskorý alebo pomalý.', 'Ymax – výška v zachytení (prvé dno po Ymax, keď činka prestane klesať).'],
+  [['Výška zachytenia'], 'V akej výške sa činka zachytí v porovnaní s jej najvyšším bodom. Vyššie % = vzpierač sa dostal pod činku skôr.', 'Výška v zachytení / Ymax × 100 (len pri štarte zo zeme).'],
+  [['Čas podsedu', 'Čas výraz → zachytenie'], 'Ako dlho trvá od najrýchlejšieho momentu činky po jej zachytenie. Ukazuje rýchlosť presunu pod činku z pohľadu činky.', 'Čas zachytenia – čas Vmax.'],
+  [['Slučka'], 'Ako ďaleko sa činka vráti vodorovne dozadu od najprednejšieho bodu po zachytenie – tvar „slučky“ na konci dráhy.', 'Najprednejšia poloha – poloha v zachytení (vodorovne).'],
+  [['Čistý posun (Xnet)'], 'Kde sa činka zachytí vodorovne voči štartu. Záporné = bližšie k vzpieračovi ako štartovala, kladné = pred štartovou polohou.', 'Vodorovná poloha v zachytení – vodorovná poloha na štarte.'],
+  [['Zachytenie'], 'Moment, keď vzpierač zachytí činku a tá prestane klesať. Nenájde sa, ak analýza skončí skôr.', 'Prvé dno výšky činky po Ymax.'],
+  [['Hĺbka podrepu'], 'Ako hlboko vzpierač klesne v podrepe pred výrazom (dip).', 'Najnižší bod činky pred Vmax voči štartovej polohe.'],
+  [['Max. rýchlosť výrazu'], 'Najvyššia rýchlosť činky hore pri výraze z podrepu.', 'Maximum vertikálnej rýchlosti po podrepe.'],
+  [['Posun činky v podrepe', 'Zvislý podrep'], 'O koľko sa činka posunie vodorovne počas podrepu. Podrep má byť zvislý – posun dopredu znamená, že trup sa nakláňa alebo váha ide na špičky.', 'Najväčšia vodorovná odchýlka od štartu počas podrepu.'],
+  [['Max. rýchlosť hore'], 'Najvyššia rýchlosť činky v zdvíhacej (koncentrickej) fáze.', 'Maximum vertikálnej rýchlosti od spodku po vrchol.'],
+  [['Priem. rýchlosť hore'], 'Priemerná rýchlosť zdvíhania. Hlavná metrika tréningu podľa rýchlosti (VBT) – pri rovnakej váhe ukazuje únavu alebo formu.', 'Priemer kladnej vertikálnej rýchlosti od spodku po vrchol.'],
+  [['Rozsah pohybu'], 'Celková zvislá dráha činky medzi najnižším a najvyšším bodom.', 'Najvyššia – najnižšia výška činky.'],
+  [['Horizontálny rozsah dráhy'], 'O koľko sa činka celkovo posunie vodorovne. Menej = zvislejšia, efektívnejšia dráha.', 'Najprednejšia – najzadnejšia poloha činky.'],
+  [['Max. výkon'], 'Najvyšší okamžitý výkon, ktorý vzpierač dodá činke. Spája silu a rýchlosť; s hmotnosťou vzpierača aj vo W/kg.', 'P = m · ((zrýchlenie + g) · rýchlosť hore + vodorovné zrýchlenie · vodorovná rýchlosť).'],
+  [['Priem. výkon'], 'Priemerný výkon počas fázy, keď vzpierač činku zdvíha (ťah, výraz alebo zdvih).', 'Priemer výkonu tam, kde činka ide hore.'],
+  [['Max. sila na činku'], 'Najväčšia sila, ktorou vzpierač pôsobí na činku, aj ako násobok jej hmotnosti (2× = sila ako dvojnásobok váhy činky).', 'F = m · (zrýchlenie hore + 9,81).'],
+  [['Práca'], 'Celková energia, ktorú vzpierač dodá činke vo fáze zdvíhania: zdvihnutie do výšky + rýchlosť.', 'm · g · prevýšenie + zmena pohybovej energie.'],
+  [['Výkon a sila'], 'Výkon, sila a práca sa počítajú z hmotnosti činky a jej zrýchlenia. Zadaj hmotnosť činky v Nastavení.', ''],
+  [['Ymax / výška vzpierača'], 'Ako vysoko ide činka v pomere k výške vzpierača. Umožní porovnať vysokého a nízkeho vzpierača.', 'Ymax / výška vzpierača × 100.'],
+  [['Hĺbka podrepu / výška'], 'Hĺbka podrepu v pomere k výške vzpierača.', 'Hĺbka podrepu / výška × 100.'],
+  [['Smer vzpierača'], 'Ktorým smerom vzpierač pozerá. Potrebné na určenie, čo je „k telu“ a „od tela“.', 'V 1. ťahu ide činka k telu, z toho sa určí smer. Dá sa nastaviť aj ručne.'],
+  [['Snímková frekvencia'], 'Koľko snímok za sekundu má video. Viac fps = presnejšie rýchlosti a časy, najmä pri ťahu a podsede.', 'Z časov snímok videa; uvedený je aj použitý filter.'],
+  [['Čas od vystretia po zachytenie'], 'Ako dlho trvá od plného vystretia tela (koniec 2. ťahu) po moment, keď činka po poklese zastaví.', 'Čas zachytenia – čas najväčšieho uhla v bedre v 2. ťahu.'],
+  [['Rýchlosť presunu pod činku'], 'Ako rýchlo vzpierač klesá pod činku – najvyššia rýchlosť bokov smerom nadol po vystretí.', 'Max. rýchlosť boku nadol medzi vystretím a zachytením, prepočítaná na vzdialenosť tela od kamery.'],
+  [['Uhol kolena v zachytení', 'Hĺbka zachytenia'], 'Ako hlboko je vzpierač v podsede, keď zachytí činku. Menej = hlbší podsed, nad 110° = silový (vysoký) podsed.', 'Najmenší uhol kolena krátko po zachytení.'],
+  [['Bedro pri plnom vystretí', 'Vystretie v bedrách'], 'Ako veľmi vzpierač vystrie boky na konci 2. ťahu. 180° = vystretý, nad 180° = záklon trupu.', 'Najväčší uhol v bedre (rameno – bok – koleno) medzi prechodom činky cez kolená a Ymax.'],
+  [['Sklopenie trupu v 1. ťahu', 'Boky a ramená spolu'], 'Či boky a ramená stúpajú spolu. Kladné = trup sa sklopil, boky išli hore rýchlejšie ako ramená („utekajúce boky“).', 'Sklon trupu pri prechode činky cez kolená – sklon trupu na štarte.'],
+  [['Uhol kolena na štarte'], 'Uhol v kolene v momente odlepenia činky. 180° = vystreté koleno.', 'Z bodov bok – koleno – členok.'],
+  [['Dvojité pokrčenie kolien'], 'O koľko sa kolená znovu pokrčia v prechode medzi 1. a 2. ťahom (kolená idú pod činku). Kotúč koleno často zakrýva, preto len orientačne.', 'Najväčší uhol kolena v 1. ťahu – najmenší uhol v prechode.'],
+  [['Vystretie kolien v 2. ťahu'], 'Ako veľmi vzpierač vystrie kolená na konci 2. ťahu. Len orientačne (kotúč zakrýva koleno).', 'Najväčší uhol kolena po prechode.'],
+  [['Telo vzpierača'], 'Uhly z modelu postavy, strana bližšie ku kamere. Koleno: stehno – holeň, 180° = vystreté. Bedro: trup – stehno, 180° = vystretý, viac = záklon. Trup a holeň: sklon od zvislice, kladné = dopredu. Fázy: štart = odlepenie činky, činka pri kolenách = stred kotúča nad kolenom, plné vystretie = najväčší uhol v bedre, zachytenie = činka prestane klesať. Presnosť približne ±5–10°, horšia, keď kĺb zakrýva kotúč.', '']
+];
+function infoFor(l) {
+  let best = null, bl = 0;
+  for (const [ks, t, h] of INFO) for (const k of ks) if (l.startsWith(k) && k.length > bl) { best = [t, h]; bl = k.length; }
+  return best;
+}
+const ibtn = l => { const f = infoFor(l); return f ? `<button class="mi-b" type="button" aria-label="Čo to znamená" aria-expanded="false">i</button>` : ''; };
+const itxt = l => { const f = infoFor(l); return f ? `<div class="mi" hidden>${f[0]}${f[1] ? `<span>Ako sa počíta: ${f[1]}</span>` : ''}</div>` : ''; };
+const card = (l, val, unit, ref) => `<div class="m">${ibtn(l)}<div class="l">${l}</div><div class="v">${val}<small>${unit}</small></div>${ref ? `<div class="r">${ref}</div>` : ''}${itxt(l)}</div>`;
+// ťuknutie na „i“: rozbalí vysvetlivku (v karte, v rozbore pokusu aj pri tele)
+document.addEventListener('click', e => {
+  const b = e.target.closest('.mi-b'); if (!b) return;
+  e.stopPropagation();
+  const box = b.parentElement, t = box.querySelector('.mi'); if (!t) return;
+  const open = t.hidden; t.hidden = !open; b.setAttribute('aria-expanded', open ? 'true' : 'false'); box.classList.toggle('iopen', open);
+}, true);
+
 function metrics() {
   const box = $('mets'), wl = $('warn');
   if (!S.res) { box.innerHTML = '<div class="m"><div class="l">Metriky sa zobrazia po analýze.</div></div>'; wl.innerHTML = ''; cmpUI(); return; }
@@ -799,7 +855,7 @@ function metrics() {
   cmpUI();
   const C = S.checks = checks(), nW = C.filter(c => c.st === 'warn').length;
   wl.innerHTML = `<li class="chead">Rozbor pokusu: ${nW ? nW + (nW === 1 ? ' upozornenie' : nW < 5 ? ' upozornenia' : ' upozornení') : 'bez upozornení'} <span class="ver">· ťukni na riadok a ukáže snímku</span></li>` +
-    C.map((c, i) => `<li data-i="${i}" class="c-${c.st}"><span class="ci">${c.st === 'warn' ? '⚠︎' : c.st === 'ok' ? '✓' : 'ℹ︎'}</span><span class="cn">${c.name}</span><b>${c.val}</b><span class="cr">${c.ref}</span></li>`).join('');
+    C.map((c, i) => `<li data-i="${i}" class="c-${c.st}"><span class="ci">${c.st === 'warn' ? '⚠︎' : c.st === 'ok' ? '✓' : 'ℹ︎'}</span><span class="cn">${c.name}</span><b>${c.val}</b><span class="cr">${c.ref}</span>${ibtn(c.name)}${itxt(c.name)}</li>`).join('');
 }
 // rozbor pokusu: kontroly s prahmi a referenciami elity (trh: Cunanan 2020, Nagao 2019; uhly: Harbili 2012, elita 69 kg)
 function checks() {
@@ -842,7 +898,7 @@ function checks() {
 function bodyHTML() {
   const B = S.bres; if (!B) return S.body ? '' : (S.res ? '<div class="m bodyhint"><div class="l">Telo</div><div class="r">Kostra, uhly a presun pod činku: stlač Sledovať telo.</div></div>' : '');
   const m = B.m, g = x => x == null ? '–' : fmt(x, 0) + '°';
-  let h = '<div class="bhead">Telo vzpierača <span class="ver">(' + (m.side === 'L' ? 'ľavá' : 'pravá') + ' strana ku kamere)</span></div>';
+  let h = '<div class="bhead ihead">Telo vzpierača <span class="ver">(' + (m.side === 'L' ? 'ľavá' : 'pravá') + ' strana ku kamere)</span>' + ibtn('Telo vzpierača') + itxt('Telo vzpierača') + '</div>';
   if (m.tTurn != null) h += card('Čas od vystretia po zachytenie', fmt(m.tTurn, 2), 's', 'kým činka po poklese zastaví');
   if (m.vHipDown != null) h += card('Rýchlosť presunu pod činku', fmt(m.vHipDown), 'm/s', 'max. rýchlosť bokov nadol');
   if (m.kneeCatch != null) h += card('Uhol kolena v zachytení', g(m.kneeCatch), '', 'menej = hlbší podsed');
