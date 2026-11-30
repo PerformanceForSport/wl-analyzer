@@ -8,7 +8,7 @@ const S = { tin: 0, tout: 0, loupe: null, W: 0, H: 0, k: 1, cal: null, track: []
 const fmt = P.fmt;
 
 /* ---------- diagnostický záznam (ukladá sa do databázy artefaktu, číta ho Claude) ---------- */
-const VER = '0.5.2';
+const VER = '0.5.3';
 const SID = new Date().toISOString().slice(0, 19).replace(/[-:T]/g, '') + '-' + Math.random().toString(36).slice(2, 6);
 const LOG = []; let logDirty = false, dbDoc = null, flushing = false;
 function log(ev, data) {
@@ -86,6 +86,7 @@ function goHome() {
   }
   b.dataset.sure = ''; b.textContent = '← Iné video'; b.classList.remove('danger');
   if (S.duo) Duo.close();
+  S.duoState = null; $('duoRet').hidden = true;
   S.gen = (S.gen || 0) + 1;
   if (S.busy) { S.stop = true; if (S.fin) S.fin(); }
   v.pause(); v.removeAttribute('src'); v.load();
@@ -180,6 +181,7 @@ v.addEventListener('loadeddata', () => {
   else {
     // vystrihnuté video začína na kľúčovej snímke pred zvoleným začiatkom: predstih skryjeme
     (async () => {
+      if (S.pendingTrim) { S.tin = Math.max(0, S.pendingTrim.tin); S.tout = Math.min(v.duration, S.pendingTrim.tout || v.duration); S.pendingTrim = null; trimUI(); }
       if (S.clipWant) {
         const want = S.clipWant; S.clipWant = null;
         const est = Math.max(0, v.duration - want);
@@ -1578,8 +1580,8 @@ const Duo = (() => {
   function sync() { if (playing) stop(); for (const d of ready()) d.off = d.v.currentTime; tau = 0; ui(); log('duoSync', {}); $('dHint').textContent = 'Zarovnané: obe videá teraz začínajú v rovnakom momente.'; }
   function setVideo(i, blob, a, name, after) {
     const d = sides[i];
-    d.file = blob; d.tin = d.tout = null;
-    d.el.querySelector('[data-a="trim"]').hidden = !!a;
+    d.file = blob; d.tin = d.tout = null; d.clipStart = 0;
+    d.el.querySelector('[data-a="trim"]').hidden = !!a; d.el.querySelector('[data-a="ana"]').hidden = !!a;
     if (d.url) URL.revokeObjectURL(d.url);
     d.url = URL.createObjectURL(blob); d.a = a; d.name = name || blob.name || '';
     d.el.querySelector('.dst').classList.add('has');
@@ -1623,13 +1625,39 @@ const Duo = (() => {
         let sad = 0; for (let j = 0; j < g.length; j++) sad += Math.abs(g[j] - ref[j]);
         if (sad < bs) { bs = sad; best = t; }
       }
-      d.off = best; seekAll(0); showTrim(i, false);
+      d.off = best; d.clipStart = best; seekAll(0); showTrim(i, false);
       status(`Vystrihnuté ${side} video: ${fmt(want, 2)} s (${fmt(clip.size / 1048576, 1)} MB). ` + (sides.every(x => x.v.src) ? 'Posuň videá na odlep (◀︎ ▶︎) a stlač Zarovnať.' : ''));
       log('duoCut', { i, want, mb: clip.size / 1048576 });
     } catch (e) {
       log('duoCutErr', { msg: String(e && e.message || e) });
       status(/^script/.test(e && e.message || '') ? 'Strih je dostupný v aplikácii na performanceforsport.github.io/wl-analyzer.' : 'Video sa nepodarilo vystrihnúť (' + (e && e.message || 'chyba') + ').');
     } finally { d.busy = false; btns.forEach(b => b.disabled = false); }
+  }
+  // analýza videa z jednej strany: prejde do bežnej analýzy, potom sa vráti vedľa seba s výsledkom
+  function analyze(i) {
+    const d = sides[i]; if (!d.file || d.busy) return;
+    if (playing) stop();
+    S.duoState = { i, tau, st: sides.map(x => ({ file: x.file, a: x.a, name: x.name, off: x.off, clipStart: x.clipStart })) };
+    const f = d.file, tin = d.clipStart || 0, fromApp = S.duoFromApp;
+    close(); S.duoState.fromApp = fromApp;
+    $('duoRet').hidden = false;
+    loadFile(f, null, { skipTrim: true, trim: { tin, tout: null } });
+    $('hint').textContent = 'Analýza videa pre porovnanie vedľa seba. Po analýze stlač hore ← Späť vedľa seba.';
+    log('duoAna', { i });
+  }
+  function restore(a) {
+    const D = S.duoState; if (!D) return;
+    S.duoState = null; $('duoRet').hidden = true;
+    $('pick').hidden = true; $('app').hidden = true; $('duo').hidden = false; $('backBtn').hidden = false; S.duo = true; S.duoFromApp = false; $('duoBack').hidden = true;
+    v.pause();
+    D.st.forEach((x, k) => {
+      if (!x.file) return;
+      const aa = k === D.i ? a : x.a, nm = k === D.i && a ? x.name.replace(/ \(strih\)$/, '') + ' · analyzované' : x.name;
+      setVideo(k, k === D.i ? S.file : x.file, aa, nm, () => { if (!(k === D.i && aa)) { sides[k].off = x.off; sides[k].clipStart = x.clipStart || 0; } seekAll(0); });
+      showTrim(k, false);
+    });
+    $('dHint').textContent = a ? 'Analýza je pri videu. ' + (sides.some(x => x.file && !x.a) ? 'Druhé video môžeš analyzovať tlačidlom Analyzovať pod ním.' : 'Obe videá sú zarovnané na odlep činky.') : 'Video nebolo analyzované.';
+    window.scrollTo(0, 0);
   }
   function label(i) {
     const d = sides[i], a = d.a;
@@ -1677,6 +1705,7 @@ const Duo = (() => {
     d.el.querySelector('[data-a="tin"]').addEventListener('click', () => { d.tin = d.v.currentTime; if (d.tout != null && d.tout <= d.tin) d.tout = null; trimLabel(i); });
     d.el.querySelector('[data-a="tout"]').addEventListener('click', () => { d.tout = d.v.currentTime; if (d.tin != null && d.tin >= d.tout) d.tin = null; trimLabel(i); });
     d.el.querySelector('[data-a="cut"]').addEventListener('click', () => cut(i));
+    d.el.querySelector('[data-a="ana"]').addEventListener('click', () => analyze(i));
     d.el.querySelector('.dpos').addEventListener('input', e => { if (playing) stop(); const t = +e.target.value; d.v.currentTime = t; d.off = t - tau; drawSide(d); });
     d.el.querySelector('[data-a="back"]').addEventListener('click', () => nudge(i, -1));
     d.el.querySelector('[data-a="fwd"]').addEventListener('click', () => nudge(i, 1));
@@ -1696,8 +1725,13 @@ const Duo = (() => {
     else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { for (let k = 0; k < (e.shiftKey ? 10 : 1); k++) step(e.key === 'ArrowLeft' ? -1 : 1); e.preventDefault(); }
   });
   $('duoBack').addEventListener('click', backToApp);
-  return { open, close, pickProj };
+  return { open, close, pickProj, restore };
 })();
+$('duoRet').addEventListener('click', () => {
+  if (S.busy) return;
+  const a = S.res ? { track: S.track.slice().sort((x, y) => x.t - y.t), res: S.res, bres: S.bres } : null;
+  Duo.restore(a);
+});
 $('duoAdd').addEventListener('click', () => { if (S.file && !S.busy) Duo.open(null, true); });
 $('duoFiles').addEventListener('change', e => { const f = e.target.files; if (f && f.length) Duo.open(f); e.target.value = ''; });
 
