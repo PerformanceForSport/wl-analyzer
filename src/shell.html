@@ -187,7 +187,7 @@ kbd{font:600 12px ui-monospace,monospace;border:1px solid var(--line);border-bot
 </head>
 <body>
 <main>
-<header><h1>Weightlifting <b>Analyzer</b></h1><span class="ver">v0.5.4 · dráha a rýchlosť činky · prototyp</span><span id="fname" class="fname"></span><button id="duoRet" class="hbtn pri" hidden>← Späť vedľa seba</button><button id="backBtn" class="hbtn" hidden>← Iné video</button><button id="projBtn" class="hbtn">Moje analýzy</button></header>
+<header><h1>Weightlifting <b>Analyzer</b></h1><span class="ver">v0.5.5 · dráha a rýchlosť činky · prototyp</span><span id="fname" class="fname"></span><button id="duoRet" class="hbtn pri" hidden>← Späť vedľa seba</button><button id="backBtn" class="hbtn" hidden>← Iné video</button><button id="projBtn" class="hbtn">Moje analýzy</button></header>
 <ol id="steps" class="steps" hidden><li id="st1"><b>1</b> Strih</li><li id="st2"><b>2</b> Analýza</li></ol>
 
 <section id="pick" class="pick">
@@ -351,9 +351,9 @@ kbd{font:600 12px ui-monospace,monospace;border:1px solid var(--line);border-bot
     </div>
   </div>
   <div class="tr"><button id="dPrev" aria-label="Snímka späť">◀︎</button><button id="dPlay" aria-label="Prehrať">▶︎</button><button id="dNext" aria-label="Snímka dopredu">▶︎|</button><input id="dSeek" type="range" min="0" max="1" step="0.001" value="0" aria-label="Spoločná pozícia"><span id="dTm">0,000 s</span></div>
-  <div class="row"><button id="dAnaAll" class="pri" hidden>Analyzovať obe videá</button><button id="dSync" title="Aktuálne snímky oboch videí budú spoločný štart">Zarovnať: štart = teraz</button><select id="dRate" aria-label="Rýchlosť prehrávania"><option value="1">1×</option><option value="0.5">0,5×</option><option value="0.25" selected>0,25×</option><option value="0.1">0,1×</option></select><label class="chk"><input id="dOver" type="checkbox" checked> Dráha a kostra</label></div>
+  <div class="row"><button id="dAnaAll" class="pri" hidden>Analyzovať obe videá</button><button id="dAuto" title="Nájde odlep činky v oboch videách">Zarovnať automaticky</button><button id="dSync" title="Aktuálne snímky oboch videí budú spoločný štart">Zarovnať ručne: štart = teraz</button><select id="dRate" aria-label="Rýchlosť prehrávania"><option value="1">1×</option><option value="0.5">0,5×</option><option value="0.25" selected>0,25×</option><option value="0.1">0,1×</option></select><label class="chk"><input id="dOver" type="checkbox" checked> Dráha a kostra</label></div>
   <div id="dCmp" class="mets" hidden></div>
-  <p class="ver">Zarovnanie: tlačidlami ◀︎ ▶︎ pod videom posuň každé video na rovnaký moment (napr. odlep činky), potom stlač Zarovnať. Uložené analýzy sa zarovnajú na odlep automaticky.</p>
+  <p class="ver">Videá sa zarovnajú na odlep činky automaticky (pri analýze presne z dráhy činky, pri obyčajnom videu podľa prvého pohybu kotúča hore). Ak nesedí, posuň video ◀︎ ▶︎ pod ním a stlač Zarovnať ručne.</p>
 </section>
 <div id="drop" class="drop" hidden>Pusti video sem</div>
 <div id="saveDlg" class="modal" hidden><div class="sheet" role="dialog" aria-label="Uložiť analýzu">

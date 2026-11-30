@@ -8,7 +8,7 @@ const S = { tin: 0, tout: 0, loupe: null, W: 0, H: 0, k: 1, cal: null, track: []
 const fmt = P.fmt;
 
 /* ---------- diagnostický záznam (ukladá sa do databázy artefaktu, číta ho Claude) ---------- */
-const VER = '0.5.4';
+const VER = '0.5.5';
 const SID = new Date().toISOString().slice(0, 19).replace(/[-:T]/g, '') + '-' + Math.random().toString(36).slice(2, 6);
 const LOG = []; let logDirty = false, dbDoc = null, flushing = false;
 function log(ev, data) {
@@ -447,9 +447,11 @@ $('clr').addEventListener('click', () => { S.draw = []; S.tmp = []; draw(); });
 
 /* ---------- automatická detekcia kotúča (kruhy podľa hrán, Hough s gradientom) ---------- */
 const dcv = document.createElement('canvas'), dctx = dcv.getContext('2d', { willReadFrequently: true });
-function detectPlates(top) {
-  const k = Math.min(1, 640 / Math.max(S.W, S.H)), W = Math.max(32, Math.round(S.W * k)), H = Math.max(32, Math.round(S.H * k)), N = W * H;
-  dcv.width = W; dcv.height = H; dctx.drawImage(v, 0, 0, W, H);
+function detectPlates(top, ve) {
+  ve = ve || v;
+  const VW = ve === v ? S.W : ve.videoWidth, VH = ve === v ? S.H : ve.videoHeight;
+  const k = Math.min(1, 640 / Math.max(VW, VH)), W = Math.max(32, Math.round(VW * k)), H = Math.max(32, Math.round(VH * k)), N = W * H;
+  dcv.width = W; dcv.height = H; dctx.drawImage(ve, 0, 0, W, H);
   const d = dctx.getImageData(0, 0, W, H).data;
   let g = new Float32Array(N), t = new Float32Array(N);
   for (let i = 0, j = 0; i < N; i++, j += 4) g[i] = 0.299 * d[j] + 0.587 * d[j + 1] + 0.114 * d[j + 2];
@@ -1595,6 +1597,7 @@ const Duo = (() => {
       d.off = a ? a.res.T[a.res.m.iStart] : 0;
       label(i); seekAll(0); trimLabel(i); cmpUI2();
       if (after) after();
+      scheduleAlign();
       if (sides.every(x => x.v.src) && /^Vyber|^Vpravo/.test($('dHint').textContent)) $('dHint').textContent = sides.every(x => x.a) ? 'Obe analýzy sú zarovnané na odlep činky.' : 'Posuň video bez analýzy na odlep činky (◀︎ ▶︎ pod ním) a stlač Zarovnať.';
     };
     d.v.onseeked = () => drawSide(d);
@@ -1629,7 +1632,7 @@ const Duo = (() => {
         let sad = 0; for (let j = 0; j < g.length; j++) sad += Math.abs(g[j] - ref[j]);
         if (sad < bs) { bs = sad; best = t; }
       }
-      d.off = best; d.clipStart = best; seekAll(0); showTrim(i, false);
+      d.off = best; d.clipStart = best; seekAll(0); showTrim(i, false); scheduleAlign();
       status(`Vystrihnuté ${side} video: ${fmt(want, 2)} s (${fmt(clip.size / 1048576, 1)} MB). ` + (sides.every(x => x.v.src) ? 'Posuň videá na odlep (◀︎ ▶︎) a stlač Zarovnať.' : ''));
       log('duoCut', { i, want, mb: clip.size / 1048576 });
     } catch (e) {
@@ -1671,6 +1674,57 @@ const Duo = (() => {
     if (Q && Q.queue.length && a) { const nx = Q.queue.shift(); setTimeout(() => { if (S.duo && sides[nx].v.readyState >= 1) analyze(nx); else { const w = () => { sides[nx].v.removeEventListener('loadedmetadata', w); analyze(nx); }; sides[nx].v.addEventListener('loadedmetadata', w); } }, 400); $('dHint').textContent = 'Analyzujem druhé video…'; }
     else { if (Q && a) $('dHint').textContent = 'Obe videá sú analyzované a zarovnané na odlep činky. Porovnanie je pod videami.'; S.duoAuto = null; }
   }
+  // automatické zarovnanie: odlep činky (analýza = presne z dráhy; video = nájdi kotúč a prvý pohyb hore)
+  const lc = document.createElement('canvas'), lx = lc.getContext('2d', { willReadFrequently: true });
+  function grayV(ve, k) { const w = Math.max(16, Math.round(ve.videoWidth * k)), h = Math.max(16, Math.round(ve.videoHeight * k)); lc.width = w; lc.height = h; lx.drawImage(ve, 0, 0, w, h); const d = lx.getImageData(0, 0, w, h).data, g = new Float32Array(w * h); for (let i = 0, j = 0; i < g.length; i++, j += 4) g[i] = d[j] + d[j + 1] + d[j + 2]; return { g, w, h }; }
+  function ncc(F, T, th, cx, cy) {
+    let sa = 0, sb = 0, sab = 0, saa = 0, sbb = 0, n = 0;
+    for (let y = -th; y <= th; y++) for (let x = -th; x <= th; x++) {
+      const X = cx + x, Y = cy + y; if (X < 0 || Y < 0 || X >= F.w || Y >= F.h) return -1;
+      const a = F.g[Y * F.w + X], b = T[n++]; sa += a; sb += b; sab += a * b; saa += a * a; sbb += b * b;
+    }
+    const cv = sab - sa * sb / n, va = saa - sa * sa / n, vb = sbb - sb * sb / n; return va > 0 && vb > 0 ? cv / Math.sqrt(va * vb) : -1;
+  }
+  async function liftOff(d) {
+    const ve = d.v, t0 = d.clipStart || 0, end = Math.min(ve.duration - 0.05, t0 + 20);
+    await seekV(ve, t0 + 0.001);
+    const c = detectPlates(1, ve)[0]; if (!c || !(c.r > 4)) return null;
+    const k = Math.min(1, 22 / c.r), r = c.r * k, th = Math.max(4, Math.round(r * 0.6));
+    let F = grayV(ve, k), px = Math.round(c.x * k), py = Math.round(c.y * k);
+    const T = new Float32Array((2 * th + 1) ** 2); { let n = 0; for (let y = -th; y <= th; y++) for (let x = -th; x <= th; x++) T[n++] = F.g[Math.min(F.h - 1, Math.max(0, py + y)) * F.w + Math.min(F.w - 1, Math.max(0, px + x))]; }
+    const y0 = py, find = () => { let best = -2, bx = px, by = py; const sy = Math.round(r * 1.2), sx = Math.round(r * 0.5); for (let dy = -sy; dy <= Math.round(r * 0.3); dy++) for (let dx = -sx; dx <= sx; dx++) { const q = ncc(F, T, th, px + dx, py + dy); if (q > best) { best = q; bx = px + dx; by = py + dy; } } return { x: bx, y: by, q: best }; };
+    const up = t => seekV(ve, t).then(() => { F = grayV(ve, k); const f = find(); return f; });
+    let prev = t0, hit = null;
+    for (let t = t0 + 0.1; t <= end; t += 0.1) {
+      const f = await up(t); if (f.q < 0.3) continue;
+      if (y0 - f.y > 0.12 * r) { hit = t; break; }
+      px = f.x; py = f.y; prev = t;
+    }
+    if (hit == null) return null;
+    // spresnenie po 1/60 s medzi poslednou snímkou v pokoji a prvou v pohybe
+    for (let t = prev + 1 / 60; t < hit; t += 1 / 60) { const f = await up(t); if (f.q >= 0.3 && y0 - f.y > 0.04 * r) return t - 1 / 60; }
+    return hit - 1 / 60;
+  }
+  let aligning = false, alignT = 0;
+  function scheduleAlign() { clearTimeout(alignT); alignT = setTimeout(autoAlign, 350); }
+  async function autoAlign() {
+    if (aligning || playing || !sides.every(d => d.v.src && d.v.readyState >= 1) || sides.some(d => d.busy)) return;
+    aligning = true; const was = $('dHint').textContent;
+    try {
+      if (sides.some(d => !d.a)) $('dHint').textContent = 'Zarovnávam videá na odlep činky…';
+      const t = [];
+      for (const d of sides) t.push(d.a ? d.a.res.T[d.a.res.m.iStart] : await liftOff(d));
+      if (t.every(x => x != null)) {
+        sides.forEach((d, i) => { d.off = t[i]; }); seekAll(0);
+        $('dHint').textContent = sides.every(d => d.a) ? (/Obe videá sú analyzované/.test(was) ? was : 'Obe videá sú zarovnané na odlep činky.') : `Zarovnané automaticky na odlep činky (ľavé ${fmt(t[0], 2)} s, pravé ${fmt(t[1], 2)} s). Ak nesedí, dolaď ◀︎ ▶︎ a stlač Zarovnať.`;
+        log('duoAlign', { t });
+      } else {
+        $('dHint').textContent = 'Odlep činky sa nepodarilo nájsť' + (t[0] == null && t[1] == null ? ' v žiadnom videu' : t[0] == null ? ' v ľavom videu' : ' v pravom videu') + '. Posuň videá ručne (◀︎ ▶︎) a stlač Zarovnať.';
+        seekAll(0);
+      }
+    } catch (e) { log('duoAlignErr', { msg: String(e && e.message || e) }); }
+    aligning = false;
+  }
   function cmpUI2() {
     const A = sides[0].a, B = sides[1].a, box = $('dCmp');
     $('dAnaAll').hidden = !sides.some(d => d.file && !d.a) || !sides.every(d => d.file);
@@ -1697,7 +1751,7 @@ const Duo = (() => {
     }
     const fs = [...(files || [])].filter(f => /^video\//.test(f.type) || /\.(mov|mp4|m4v|webm)$/i.test(f.name));
     fs.slice(0, 2).forEach((f, i) => { setVideo(i, f, null, f.name); showTrim(i, true); });
-    $('dHint').textContent = fs.length >= 2 ? 'Najprv môžeš každé video zostrihať (posuvník pod videom, Začiatok, Koniec, Strihať). Potom ich posuň na odlep (◀︎ ▶︎) a stlač Zarovnať.' : fs.length === 1 ? 'Vyber ešte pravé video (Video pod ním) alebo uloženú analýzu (Uložená).' : 'Vyber dve videá alebo dve uložené analýzy.';
+    $('dHint').textContent = fs.length >= 2 ? 'Videá zarovnám na odlep činky automaticky. Ak chceš, najprv každé zostrihaj (posuvník pod videom, Začiatok, Koniec, Strihať).' : fs.length === 1 ? 'Vyber ešte pravé video (Video pod ním) alebo uloženú analýzu (Uložená).' : 'Vyber dve videá alebo dve uložené analýzy.';
     log('duo', { n: fs.length }); window.scrollTo(0, 0);
   }
   function close() {
@@ -1745,6 +1799,7 @@ const Duo = (() => {
   });
   $('duoBack').addEventListener('click', backToApp);
   $('dAnaAll').addEventListener('click', analyzeAll);
+  $('dAuto').addEventListener('click', () => autoAlign());
   return { open, close, pickProj, restore };
 })();
 // automatická analýza pre „Analyzovať obe“: kotúč → činka → telo → späť vedľa seba
