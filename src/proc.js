@@ -231,12 +231,18 @@ const P = (() => {
       m.elbowMin = me; m.iElbow = ie;
     }
     if (iK != null) m.trunkRise = trunk[iK] - trunk[iS];
+    // dvojité pokrčenie kolien: max. v 1. ťahu → pokrčenie v prechode → max. v 2. ťahu
+    if (iE != null && iE > iS + 2) {
+      const i1 = argmax(knee, iS, iK != null ? Math.min(iE - 1, iK + Math.round(0.1 / dt)) : Math.round((iS + iE) / 2));
+      const i2 = argmin(knee, i1, iE);
+      const i3 = argmax(knee, i2, iY);
+      m.kneeMax1 = knee[i1]; m.kneeTrans = knee[i2]; m.kneeMax2 = knee[i3]; m.rebend = knee[i1] - knee[i2];
+      m.iKneeMax1 = i1; m.iKneeTrans = i2; m.iKneeMax2 = i3;
+    }
     const kind = o.kind || 'A';
     if (kind === 'A' || kind === 'B') {
       if (m.trunkRise != null && m.trunkRise > 12) warn.push({ key: 'hips', i: iK, body: 1, text: `Boky stúpajú rýchlejšie ako ramená: trup sa v 1. ťahu sklopil o ${fmt(m.trunkRise, 0)}° (prah 12°)` });
       // lakeť: na videu zboku ho často zakrýva kotúč → bez automatického upozornenia (falošné poplachy)
-      if (m.hipExt != null && m.hipExt < 170) warn.push({ key: 'ext', i: iE, body: 1, text: `Neúplné vystretie v bedrách: ${fmt(m.hipExt, 0)}° (prah 170°)` });
-      if (m.kneeExt != null && m.kneeExt < 160) warn.push({ key: 'kext', i: iE, body: 1, text: `Neúplné vystretie kolien: ${fmt(m.kneeExt, 0)}° (prah 160°)` });
     }
     return { T, X, Y, J, knee, hip, trunk, shin, elbow, hy, hvy, m, warn, dt };
   }

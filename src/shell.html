@@ -91,7 +91,12 @@ body.trimming #tlbl{font-weight:600;color:var(--ink)}
 .btab{grid-column:1/-1;width:100%;border-collapse:collapse;font-size:14px;margin-top:4px}
 .btab th,.btab td{text-align:right;padding:6px 6px;border-bottom:1px solid var(--line)}.btab th:first-child,.btab td:first-child{text-align:left}
 .btab tbody tr{cursor:pointer}.btab tbody tr:hover{background:rgba(127,127,127,.12)}
-.bnote{grid-column:1/-1;margin:4px 0 0}.bodyhint{grid-column:1/-1}
+.bnote{grid-column:1/-1;margin:4px 0 0}
+.warn li.chead{background:none;border:0;padding:4px 0;font-weight:600;cursor:default}
+.warn li.c-warn,.warn li.c-ok,.warn li.c-info{display:grid;grid-template-columns:22px minmax(0,1fr) auto;column-gap:8px;align-items:baseline}
+.warn li .cr{grid-column:2/-1;color:var(--mute);font-size:12px}
+.warn li.c-ok{border-left-color:#2fa84f}.warn li.c-ok .ci{color:#2fa84f}
+.warn li.c-info{border-left-color:var(--line)}.warn li.c-info .ci{color:var(--mute)}.bodyhint{grid-column:1/-1}
 .cloud{border:1px solid var(--line,rgba(127,127,127,.25));border-radius:12px;padding:10px 12px;margin:0 0 10px}
 .cloud b{display:block;font-weight:600}.cloud .ver{display:block}
 .cloud form{margin-top:8px;gap:8px;flex-wrap:wrap}.cloud form input{flex:1 1 160px;min-width:0}
@@ -159,7 +164,7 @@ kbd{font:600 12px ui-monospace,monospace;border:1px solid var(--line);border-bot
 </head>
 <body>
 <main>
-<header><h1>Weightlifting <b>Analyzer</b></h1><span class="ver">v0.4.1 · dráha a rýchlosť činky · prototyp</span><span id="fname" class="fname"></span><button id="backBtn" class="hbtn" hidden>← Iné video</button><button id="projBtn" class="hbtn">Moje analýzy</button></header>
+<header><h1>Weightlifting <b>Analyzer</b></h1><span class="ver">v0.4.2 · dráha a rýchlosť činky · prototyp</span><span id="fname" class="fname"></span><button id="backBtn" class="hbtn" hidden>← Iné video</button><button id="projBtn" class="hbtn">Moje analýzy</button></header>
 <ol id="steps" class="steps" hidden><li id="st1"><b>1</b> Strih</li><li id="st2"><b>2</b> Analýza</li></ol>
 
 <section id="pick" class="pick">
@@ -221,7 +226,7 @@ kbd{font:600 12px ui-monospace,monospace;border:1px solid var(--line);border-bot
     <div class="row"><button id="copy">Kopírovať dáta (CSV)</button><span id="copied" class="ver"></span></div>
     <textarea id="csv" hidden readonly></textarea>
   </div>
-  <p class="note">Prototyp v0.1. Hodnoty sú orientačné. Presnosť závisí od záberu: kolmo zboku, ostrý kotúč, čo najviac fps. Referencie elity platia pre trh (Cunanan 2020, Nagao 2019). Dĺžky čiar sú v rovine kotúča, telo je od kamery ďalej, preto sú dĺžky na tele mierne podhodnotené.</p>
+  <p class="note">Hodnoty sú orientačné. Presnosť závisí od záberu: kolmo zboku, ostrý kotúč, celý vzpierač v zábere, čo najviac fps. Referencie elity: dráha a rýchlosť činky pre trh (Cunanan 2020, Nagao 2019), uhly kĺbov pre trh (Harbili 2012, elita do 69 kg). Dĺžky čiar sú v rovine kotúča; rýchlosť tela je prepočítaná na vzdialenosť tela od kamery (približne).</p>
  </div>
 
  <aside class="side">

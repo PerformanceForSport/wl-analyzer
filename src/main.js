@@ -8,7 +8,7 @@ const S = { tin: 0, tout: 0, loupe: null, W: 0, H: 0, k: 1, cal: null, track: []
 const fmt = P.fmt;
 
 /* ---------- diagnostický záznam (ukladá sa do databázy artefaktu, číta ho Claude) ---------- */
-const VER = '0.4.1';
+const VER = '0.4.2';
 const SID = new Date().toISOString().slice(0, 19).replace(/[-:T]/g, '') + '-' + Math.random().toString(36).slice(2, 6);
 const LOG = []; let logDirty = false, dbDoc = null, flushing = false;
 function log(ev, data) {
@@ -796,8 +796,47 @@ function metrics() {
   h += card('Snímková frekvencia', fmt(m.fs, 0), 'fps', m.fs < 50 ? 'málo na ťah a podsed' : 'filter ' + fmt(m.fc, 0) + ' Hz');
   box.innerHTML = h + bodyHTML();
   cmpUI();
-  const W = S.res.warn;
-  wl.innerHTML = W.length ? W.map((w, i) => `<li data-i="${i}">⚠︎ ${w.text} · ukáž snímku</li>`).join('') : '<li class="ok">Žiadne upozornenie podľa predvolených prahov.</li>';
+  const C = S.checks = checks(), nW = C.filter(c => c.st === 'warn').length;
+  wl.innerHTML = `<li class="chead">Rozbor pokusu: ${nW ? nW + (nW === 1 ? ' upozornenie' : nW < 5 ? ' upozornenia' : ' upozornení') : 'bez upozornení'} <span class="ver">· ťukni na riadok a ukáže snímku</span></li>` +
+    C.map((c, i) => `<li data-i="${i}" class="c-${c.st}"><span class="ci">${c.st === 'warn' ? '⚠︎' : c.st === 'ok' ? '✓' : 'ℹ︎'}</span><span class="cn">${c.name}</span><b>${c.val}</b><span class="cr">${c.ref}</span></li>`).join('');
+}
+// rozbor pokusu: kontroly s prahmi a referenciami elity (trh: Cunanan 2020, Nagao 2019; uhly: Harbili 2012, elita 69 kg)
+function checks() {
+  const R = S.res; if (!R) return [];
+  const m = R.m, k = m.kind, snatch = $('kind').value === 'trh', out = [], T = i => i == null ? null : R.T[i];
+  const B = S.bres, b = B && B.m, TB = i => i == null || !B ? null : B.T[i];
+  const add = (st, name, val, ref, t) => out.push({ st, name, val, ref, t });
+  const cm = x => fmt(x * 100, 1) + ' cm', dg = x => fmt(x, 0) + '°';
+  if (k === 'A' || k === 'B') {
+    add(m.vloss > 0.05 ? 'warn' : 'ok', 'Plynulý ťah (strata rýchlosti v prechode)', fmt(m.vloss) + ' m/s', 'prah 0,05', T(m.iTrB));
+    add(m.x1 < 0.02 ? 'warn' : 'ok', 'Činka k telu v 1. ťahu (X1)', cm(m.x1), 'elita 4–8 cm · prah 2 cm', T(m.iBack));
+    add(m.x2 > 0.08 ? 'warn' : 'ok', 'Činka od tela v 2. ťahu (X2)', cm(m.x2), 'elita 4–8 cm · prah 8 cm', T(m.iFwd));
+    if (snatch) add(m.vmax < 1.5 ? 'info' : 'ok', 'Max. rýchlosť činky', fmt(m.vmax) + ' m/s', 'elita trh 1,7–2,0', T(m.iVmax));
+  }
+  if (k === 'A' && m.iCatch != null) {
+    add(m.xloop > 0.15 ? 'warn' : 'ok', 'Slučka', cm(m.xloop), 'elita 8–15 cm · prah 15 cm', T(m.iCatch));
+    if (snatch) {
+      add(m.drop > 0.18 ? 'warn' : 'ok', 'Pokles pri zachytení', cm(m.drop), 'elita 13–17 cm · prah 18 cm', T(m.iCatch));
+      if (m.catchRel != null) add(m.catchRel < 80 ? 'warn' : 'ok', 'Výška zachytenia', fmt(m.catchRel, 0) + ' % Ymax', 'elita 82–87 % · prah 80 %', T(m.iCatch));
+    } else add('info', 'Pokles pri zachytení', cm(m.drop), 'referencia elity len pre trh', T(m.iCatch));
+  }
+  if (k === 'C' && m.dipDrift != null) {
+    add(m.dipDrift > 0.03 ? 'warn' : 'ok', 'Zvislý podrep (posun činky)', cm(m.dipDrift), 'prah 3 cm', T(m.iDip));
+    if (m.dipRel != null) add(m.dipRel < 8 || m.dipRel > 12 ? 'warn' : 'ok', 'Hĺbka podrepu', fmt(m.dipRel, 1) + ' % výšky', 'prax 8–12 %', T(m.iDip));
+  }
+  if (b && (k === 'A' || k === 'B')) {
+    const ph = b.ph;
+    if (ph.start) add('info', 'Uhol kolena na štarte', dg(ph.start.knee), 'elita ≈ 70°', ph.start.t);
+    if (b.trunkRise != null) add(b.trunkRise > 12 ? 'warn' : 'ok', 'Boky a ramená spolu v 1. ťahu', 'trup ' + (b.trunkRise > 0 ? '+' : '') + dg(b.trunkRise), 'prah +12° (boky utekajú)', ph.kneePass && ph.kneePass.t);
+    // kolená v prechode často zakrýva kotúč → len orientačne, bez upozornenia
+    if (b.rebend != null) add('info', 'Dvojité pokrčenie kolien', b.rebend > 30 ? 'nespoľahlivé' : dg(b.rebend), 'elita ≈ 12° · orientačne, koleno zakrýva kotúč', TB(b.iKneeTrans));
+    if (b.kneeMax2 != null) add('info', 'Vystretie kolien v 2. ťahu', dg(b.kneeMax2), 'elita 165–170° · orientačne', TB(b.iKneeMax2));
+    if (b.hipExt != null) add(b.hipExt < 165 ? 'warn' : 'info', 'Vystretie v bedrách', dg(b.hipExt), 'elita ≈ 192° (záklon) · prah 165°', ph.ext && ph.ext.t);
+    if (b.vHipDown != null) add('info', 'Rýchlosť presunu pod činku', fmt(b.vHipDown) + ' m/s', 'porovnávaj s vlastnými pokusmi', TB(b.iHipDown));
+    if (b.kneeCatch != null && k === 'A') add('info', 'Hĺbka zachytenia (koleno)', dg(b.kneeCatch), b.kneeCatch > 110 ? 'zachytenie vysoko (silový)' : 'plný podsed', ph.catch && ph.catch.t);
+  }
+  const ord = { warn: 0, info: 1, ok: 2 };
+  return out.sort((x, y) => ord[x.st] - ord[y.st]);
 }
 function bodyHTML() {
   const B = S.bres; if (!B) return S.body ? '' : (S.res ? '<div class="m bodyhint"><div class="l">Telo</div><div class="r">Kostra, uhly a presun pod činku: stlač Sledovať telo.</div></div>' : '');
@@ -817,7 +856,7 @@ function bodyHTML() {
 $('mets').addEventListener('click', e => { const tr = e.target.closest('tr[data-t]'); if (!tr) return; v.pause(); v.currentTime = +tr.dataset.t + 0.0005; stage.scrollIntoView({ behavior: 'smooth', block: 'center' }); });
 $('warn').addEventListener('click', e => {
   const li = e.target.closest('li[data-i]'); if (!li || !S.res) return;
-  const w = S.res.warn[+li.dataset.i]; v.pause(); v.currentTime = (w.t != null ? w.t : S.res.T[w.i]) + 0.0005;
+  const w = S.checks[+li.dataset.i]; if (w.t == null) return; v.pause(); v.currentTime = w.t + 0.0005;
   stage.scrollIntoView({ behavior: 'smooth', block: 'center' });
 });
 $('copy').addEventListener('click', async () => {
