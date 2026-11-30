@@ -8,7 +8,7 @@ const S = { tin: 0, tout: 0, loupe: null, W: 0, H: 0, k: 1, cal: null, track: []
 const fmt = P.fmt;
 
 /* ---------- diagnostický záznam (ukladá sa do databázy artefaktu, číta ho Claude) ---------- */
-const VER = '0.4.4';
+const VER = '0.5.0';
 const SID = new Date().toISOString().slice(0, 19).replace(/[-:T]/g, '') + '-' + Math.random().toString(36).slice(2, 6);
 const LOG = []; let logDirty = false, dbDoc = null, flushing = false;
 function log(ev, data) {
@@ -84,6 +84,7 @@ function goHome() {
     return;
   }
   b.dataset.sure = ''; b.textContent = '← Iné video'; b.classList.remove('danger');
+  if (S.duo) Duo.close();
   S.gen = (S.gen || 0) + 1;
   if (S.busy) { S.stop = true; if (S.fin) S.fin(); }
   v.pause(); v.removeAttribute('src'); v.load();
@@ -127,7 +128,8 @@ function loadFile(f, proj, opt) {
   window.addEventListener('dragleave', e => { if (!isFile(e)) return; depth = Math.max(0, depth - 1); if (!depth) $('drop').hidden = true; });
   window.addEventListener('drop', e => {
     if (!isFile(e)) return; e.preventDefault(); depth = 0; $('drop').hidden = true;
-    const f = Array.from(e.dataTransfer.files).find(x => /^video\//.test(x.type) || /\.(mov|mp4|m4v|webm)$/i.test(x.name));
+    const vids = Array.from(e.dataTransfer.files).filter(x => /^video\//.test(x.type) || /\.(mov|mp4|m4v|webm)$/i.test(x.name)), f = vids[0];
+    if (vids.length >= 2 && !S.busy) { if (!$('app').hidden) goHome(); if ($('app').hidden) Duo.open(vids); return; }
     if (!f) { $('hint').textContent = 'To nie je video. Pretiahni súbor .mov alebo .mp4.'; return; }
     if (S.busy) { S.stop = true; if (S.fin) S.fin(); }
     loadFile(f);
@@ -931,7 +933,7 @@ const col = f => `hsl(${Math.round(220 - 220 * Math.min(1, Math.max(0, f)))} 90%
 function label(c, text, x, y) {
   const d = dpr(); c.font = `600 ${13 * d}px Inter, system-ui, sans-serif`;
   const w = c.measureText(text).width + 10 * d, h = 20 * d;
-  const lx = Math.min(ov.width - w - 2, Math.max(2, x)), ly = Math.min(ov.height - h - 2, Math.max(2, y));
+  const cw = c.canvas.width, chh = c.canvas.height, lx = Math.min(cw - w - 2, Math.max(2, x)), ly = Math.min(chh - h - 2, Math.max(2, y));
   c.fillStyle = 'rgba(0,0,0,.72)'; c.fillRect(lx, ly, w, h);
   c.fillStyle = '#fff'; c.textBaseline = 'middle'; c.fillText(text, lx + 5 * d, ly + h / 2);
 }
@@ -1008,8 +1010,9 @@ function cmpOverlay(c, s, D) {
   if (j >= sb && j < B.T.length) { c.fillStyle = '#d63cbd'; c.beginPath(); c.arc(px(j), py(j), 6 * D, 0, 7); c.fill(); }
 }
 // kostra vzpierača na aktuálnej snímke + uhly
-function skeleton(c, s, D) {
-  const B = S.bres, i = Math.round((v.currentTime - B.T[0]) / B.dt);
+function skeleton(c, s, D) { skeletonAt(c, s, D, S.bres, v.currentTime); }
+function skeletonAt(c, s, D, B, ct, noLabels) {
+  const i = Math.round((ct - B.T[0]) / B.dt);
   if (i < 0 || i >= B.T.length) return;
   const X = j => B.X[j][i] * s, Y = j => B.Y[j][i] * s, J = B.J, far = j => j % 2 ? j + 1 : j - 1;
   const segs = [[J.sh, J.el], [J.el, J.wr], [J.sh, J.hip], [J.hip, J.kn], [J.kn, J.an], [J.an, J.he], [J.he, J.to], [J.an, J.to]];
@@ -1021,6 +1024,7 @@ function skeleton(c, s, D) {
   c.strokeStyle = '#3ddc84'; c.lineWidth = 3 * D;
   for (const [a, b] of segs) { c.beginPath(); c.moveTo(X(a), Y(a)); c.lineTo(X(b), Y(b)); c.stroke(); }
   c.fillStyle = '#fff'; for (const j of [J.sh, J.el, J.wr, J.hip, J.kn, J.an]) { c.beginPath(); c.arc(X(j), Y(j), 4 * D, 0, 7); c.fill(); }
+  if (noLabels) return;
   const dir = B.m.dir, side = 14 * D * -dir;
   label(c, 'koleno ' + fmt(B.knee[i], 0) + '°', X(J.kn) + (dir > 0 ? -110 * D : 14 * D), Y(J.kn) - 10 * D);
   label(c, 'bedro ' + fmt(B.hip[i], 0) + '°', X(J.hip) + (dir > 0 ? -100 * D : 14 * D), Y(J.hip) - 10 * D);
@@ -1374,8 +1378,8 @@ async function projCount() {
   catch (_) { $('projBtn').textContent = 'Moje analýzy'; }
 }
 async function openList(mode) {
-  S.listMode = mode === 'cmp' ? 'cmp' : 'open';
-  $('pTitle').textContent = S.listMode === 'cmp' ? 'Porovnať s uloženým pokusom' : 'Moje analýzy';
+  S.listMode = mode === 'cmp' || mode === 'duoA' || mode === 'duoB' ? mode : 'open';
+  $('pTitle').textContent = S.listMode === 'cmp' ? 'Porovnať s uloženým pokusom' : S.listMode.startsWith('duo') ? (S.listMode === 'duoA' ? 'Ľavé video: vyber analýzu' : 'Pravé video: vyber analýzu') : 'Moje analýzy';
   $('projDlg').hidden = false; $('pList').innerHTML = '<p class="ver">Načítavam…</p>';
   let list = [];
   try { list = await DB.all('projects'); }
@@ -1393,19 +1397,24 @@ function renderList() {
     const met = [u.vmax != null ? fmt(u.vmax) + ' m/s' : '', u.ymax != null ? fmt(u.ymax) + ' m' : '', u.drop != null ? 'pokles ' + fmt(u.drop * 100, 1) + ' cm' : '', u.pmax != null ? fmt(u.pmax, 0) + ' W' : ''].filter(Boolean).join(' · ');
     return `<li data-id="${esc(p.id)}">${p.thumb ? `<img src="${esc(p.thumb)}" alt="">` : '<span class="noimg"></span>'}
       <div class="pi"><b>${esc(p.name)}</b><span>${esc(p.client || 'bez klienta')} · ${esc(fdate(p.updated))}${Cloud.user() ? (Cloud.isSynced(p.id) ? ' · ☁ v cloude' : ' · čaká na sync') : ''}</span><span>${esc(met)}</span>${p.note ? `<span class="pn">${esc(p.note)}</span>` : ''}</div>
-      <div class="pb">${S.listMode === 'cmp' ? (p.id === S.projId ? '<span class="ver">otvorená</span>' : '<button data-a="cmp" class="pri">Porovnať</button>') : '<button data-a="open">Otvoriť</button><button data-a="del">Vymazať</button>'}</div></li>`;
+      <div class="pb">${S.listMode.startsWith('duo') ? '<button data-a="duo" class="pri">Vybrať</button>' : S.listMode === 'cmp' ? (p.id === S.projId ? '<span class="ver">otvorená</span>' : '<button data-a="cmp" class="pri">Porovnať</button>') : '<button data-a="open">Otvoriť</button><button data-a="del">Vymazať</button>'}</div></li>`;
   }).join('');
+}
+// video k uloženej analýze: z tohto zariadenia, inak stiahnuť z cloudu (s hláškou v zozname)
+async function projVideo(p, act) {
+  let blob = await DB.get('videos', p.videoId);
+  if (!blob && p.vpath) {
+    const b = $('pList').querySelector(`li[data-id="${CSS.escape(p.id)}"] [data-a="${act}"]`), lbl = b && b.textContent; if (b) { b.disabled = true; b.textContent = 'Sťahujem video…'; }
+    try { blob = await Cloud.video(p); }
+    catch (e) { if (b) { b.disabled = false; b.textContent = lbl; } $('pList').insertAdjacentHTML('afterbegin', `<p>Video sa nepodarilo stiahnuť (${esc(e && e.message || e)}). Skontroluj internet a prihlásenie.</p>`); return null; }
+  }
+  if (!blob) $('pList').insertAdjacentHTML('afterbegin', '<p>Video k tejto analýze nie je v tomto zariadení' + (Cloud.user() ? ' ani v cloude (bolo väčšie ako 50 MB alebo sa ešte nenahralo). Otvor ju v zariadení, kde si ju uložil.' : '. Ak si ju uložil v inom zariadení, prihlás sa hore.') + '</p>');
+  return blob || null;
 }
 async function openProject(id) {
   try {
     const p = await DB.get('projects', id); if (!p) return;
-    let blob = await DB.get('videos', p.videoId);
-    if (!blob && p.vpath) {
-      const b = $('pList').querySelector(`li[data-id="${CSS.escape(id)}"] [data-a="open"]`); if (b) { b.disabled = true; b.textContent = 'Sťahujem video…'; }
-      try { blob = await Cloud.video(p); }
-      catch (e) { if (b) { b.disabled = false; b.textContent = 'Otvoriť'; } $('pList').insertAdjacentHTML('afterbegin', `<p>Video sa nepodarilo stiahnuť (${esc(e && e.message || e)}). Skontroluj internet a prihlásenie.</p>`); return; }
-    }
-    if (!blob) { $('pList').insertAdjacentHTML('afterbegin', '<p>Video k tejto analýze nie je v tomto zariadení' + (Cloud.user() ? ' ani v cloude (bolo väčšie ako 50 MB alebo sa ešte nenahralo). Otvor ju v zariadení, kde si ju uložil.' : '. Ak si ju uložil v inom zariadení, prihlás sa hore.') + '</p>'); return; }
+    const blob = await projVideo(p, 'open'); if (!blob) return;
     $('projDlg').hidden = true;
     setSet(p.set);
     loadFile(blob, p);
@@ -1490,7 +1499,7 @@ $('backBtn').addEventListener('click', goHome);
 $('pickProj').addEventListener('click', () => openList());
 $('pClose').addEventListener('click', () => { $('projDlg').hidden = true; });
 $('pSearch').addEventListener('input', renderList);
-$('pList').addEventListener('click', e => { const b = e.target.closest('button[data-a]'), li = e.target.closest('li[data-id]'); if (!b || !li) return; if (b.dataset.a === 'open') openProject(li.dataset.id); else if (b.dataset.a === 'cmp') cmpProject(li.dataset.id); else delProject(li.dataset.id, li); });
+$('pList').addEventListener('click', e => { const b = e.target.closest('button[data-a]'), li = e.target.closest('li[data-id]'); if (!b || !li) return; if (b.dataset.a === 'open') openProject(li.dataset.id); else if (b.dataset.a === 'cmp') cmpProject(li.dataset.id); else if (b.dataset.a === 'duo') Duo.pickProj(S.listMode === 'duoA' ? 0 : 1, li.dataset.id); else delProject(li.dataset.id, li); });
 document.addEventListener('keydown', e => { if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's' && !$('app').hidden) { e.preventDefault(); if (!$('save').disabled) openSave(); } if (e.key === 'Escape') { $('projDlg').hidden = true; } });
 // zmena po uložení = neuložené zmeny
 ['kind', 'facing', 'floor', 'plate', 'barkg', 'bodykg', 'hcm'].forEach(id => $(id).addEventListener('change', () => { if (S.proj) { S.dirty = true; saveUI(); } }));
@@ -1509,6 +1518,123 @@ $('cLogout').addEventListener('click', () => Cloud.signOut());
 window.addEventListener('online', () => Cloud.sync());
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') Cloud.soon(); });
 projCount(); Cloud.init();
+
+/* ---------- dve videá vedľa seba: spoločné prehrávanie, krokovanie a zarovnanie ---------- */
+const Duo = (() => {
+  const STEP = 1 / 60;
+  const sides = ['dA', 'dB'].map(id => { const el = $(id); return { el, v: el.querySelector('video'), cv: el.querySelector('canvas'), lab: el.querySelector('.dlab'), url: null, off: 0, a: null, name: '' }; });
+  let tau = 0, playing = false, raf = 0;
+  const ready = () => sides.filter(d => d.v.src && d.v.readyState >= 1);
+  const range = () => { const R = ready(); if (!R.length) return [0, 1]; return [Math.min(...R.map(d => -d.off)), Math.max(...R.map(d => d.v.duration - d.off))]; };
+  const clampV = (d, t) => Math.max(0, Math.min((d.v.duration || 0) - 0.001, t));
+  function seekAll(t) { tau = t; for (const d of ready()) d.v.currentTime = clampV(d, d.off + tau); ui(); }
+  function ui() {
+    const [a, b] = range(); const sk = $('dSeek'); sk.min = a; sk.max = b; if (!playing) sk.value = tau;
+    const tm = fmt(tau, 3) + ' s', pl = playing ? '❚❚' : '▶︎';
+    if ($('dTm').textContent !== tm) $('dTm').textContent = tm;
+    if ($('dPlay').textContent !== pl) $('dPlay').textContent = pl;
+    sides.forEach(drawSide);
+  }
+  function fitCv(d) { const r = d.v.getBoundingClientRect(), D = dpr(); const w = Math.round(r.width * D), h = Math.round(r.height * D); if (d.cv.width !== w || d.cv.height !== h) { d.cv.width = w; d.cv.height = h; } }
+  function drawSide(d) {
+    if (!d.v.videoWidth) return;
+    fitCv(d); const c = d.cv.getContext('2d'), D = dpr(); c.clearRect(0, 0, d.cv.width, d.cv.height);
+    if (!d.a || !$('dOver').checked) return;
+    // video je „contain“ v prvku: prepočet pixelov videa na plátno
+    const vw = d.v.videoWidth, vh = d.v.videoHeight, k = Math.min(d.cv.width / vw, d.cv.height / vh), ox = (d.cv.width - vw * k) / 2, oy = (d.cv.height - vh * k) / 2;
+    c.save(); c.translate(ox, oy);
+    const tr = d.a.track, R = d.a.res, vm = Math.max(0.4, R.m.vmax), sp = t => R.sp[Math.max(0, Math.min(R.T.length - 1, Math.round((t - R.T[0]) / R.m.dt)))];
+    c.lineCap = 'round'; c.lineWidth = 3 * D;
+    for (let i = 1; i < tr.length; i++) { c.strokeStyle = col(sp(tr[i].t) / vm); c.beginPath(); c.moveTo(tr[i - 1].x * k, tr[i - 1].y * k); c.lineTo(tr[i].x * k, tr[i].y * k); c.stroke(); }
+    const ct = d.v.currentTime; let q = null, best = 0.06; for (const p of tr) { const e = Math.abs(p.t - ct); if (e < best) { best = e; q = p; } }
+    if (q) { c.fillStyle = '#fff'; c.beginPath(); c.arc(q.x * k, q.y * k, 5 * D, 0, 7); c.fill(); }
+    if (d.a.bres) skeletonAt(c, k, D, d.a.bres, ct, d.cv.width / D < 320);
+    c.restore();
+  }
+  function loop() {
+    if (!playing) return;
+    const R = ready(); if (!R.length) { stop(); return; }
+    const m = R[0]; tau = m.v.currentTime - m.off;
+    for (const d of R.slice(1)) { const want = d.off + tau; if (want > 0 && want < d.v.duration && Math.abs(d.v.currentTime - want) > 0.05) d.v.currentTime = want; }
+    const [, b] = range(); if (tau >= b - 0.01 || R.every(d => d.v.ended || d.v.currentTime >= d.v.duration - 0.02)) { stop(); return; }
+    $('dSeek').value = tau; ui(); raf = requestAnimationFrame(loop);
+  }
+  function play() {
+    const R = ready(); if (!R.length) return;
+    const [a, b] = range(); if (tau >= b - 0.02) seekAll(a);
+    playing = true; const rate = +$('dRate').value;
+    for (const d of R) { d.v.playbackRate = rate; d.v.currentTime = clampV(d, d.off + tau); d.v.play().catch(() => {}); }
+    loop();
+  }
+  function stop() { playing = false; cancelAnimationFrame(raf); for (const d of sides) d.v.pause(); const R = ready(); if (R.length) seekAll(R[0].v.currentTime - R[0].off); else ui(); }
+  function step(dir) { if (playing) stop(); const [a, b] = range(); seekAll(Math.max(a, Math.min(b, tau + dir * STEP))); }
+  function nudge(i, dir) { if (playing) stop(); const d = sides[i]; if (!d.v.src) return; d.off = clampV(d, d.off + dir * STEP) ; d.v.currentTime = clampV(d, d.off + tau); ui(); }
+  function sync() { if (playing) stop(); for (const d of ready()) d.off = d.v.currentTime; tau = 0; ui(); log('duoSync', {}); $('dHint').textContent = 'Zarovnané: obe videá teraz začínajú v rovnakom momente.'; }
+  function setVideo(i, blob, a, name) {
+    const d = sides[i];
+    if (d.url) URL.revokeObjectURL(d.url);
+    d.url = URL.createObjectURL(blob); d.a = a; d.name = name || blob.name || '';
+    d.el.querySelector('.dst').classList.add('has');
+    d.v.src = d.url; d.v.load();
+    d.v.onloadedmetadata = () => {
+      // analýza: zarovnať na odlep činky; inak začiatok videa (alebo začiatok strihu)
+      d.off = a ? a.res.T[a.res.m.iStart] : 0;
+      label(i); seekAll(0);
+    };
+    d.v.onseeked = () => drawSide(d);
+  }
+  function label(i) {
+    const d = sides[i], a = d.a;
+    if (!a) { d.lab.innerHTML = `<b>${esc(d.name)}</b><br>len video, bez analýzy`; return; }
+    const m = a.res.m, b = a.bres && a.bres.m;
+    const parts = [m.vmax != null ? 'Vmax ' + fmt(m.vmax) + ' m/s' : '', m.ymax != null ? 'Ymax ' + fmt(m.ymax) + ' m' : '', m.drop != null ? 'pokles ' + fmt(m.drop * 100, 1) + ' cm' : '', b && b.vHipDown != null ? 'presun ' + fmt(b.vHipDown) + ' m/s' : ''].filter(Boolean);
+    d.lab.innerHTML = `<b>${esc(d.name)}</b><br>${parts.join(' · ')}`;
+  }
+  function open(files) {
+    $('pick').hidden = true; $('app').hidden = true; $('duo').hidden = false; $('backBtn').hidden = false; S.duo = true;
+    const fs = [...(files || [])].filter(f => /^video\//.test(f.type) || /\.(mov|mp4|m4v|webm)$/i.test(f.name));
+    fs.slice(0, 2).forEach((f, i) => setVideo(i, f, null, f.name));
+    $('dHint').textContent = fs.length >= 2 ? 'Posuň každé video na odlep činky (◀︎ ▶︎ pod videom) a stlač Zarovnať.' : fs.length === 1 ? 'Vyber ešte pravé video (tlačidlo Video pod ním) alebo uloženú analýzu.' : 'Vyber dve videá alebo dve uložené analýzy.';
+    log('duo', { n: fs.length }); window.scrollTo(0, 0);
+  }
+  function close() {
+    stop();
+    for (const d of sides) { d.v.pause(); d.v.removeAttribute('src'); d.v.load(); if (d.url) URL.revokeObjectURL(d.url); d.url = null; d.a = null; d.name = ''; d.lab.innerHTML = ''; d.el.querySelector('.dst').classList.remove('has'); d.cv.getContext('2d').clearRect(0, 0, d.cv.width, d.cv.height); }
+    $('duo').hidden = true; S.duo = false;
+  }
+  async function pickProj(i, id) {
+    try {
+      const p = await DB.get('projects', id); if (!p) return;
+      const blob = await projVideo(p, 'duo'); if (!blob) return;
+      const a = analyzeProj(p);
+      $('projDlg').hidden = true;
+      setVideo(i, blob, a ? Object.assign({ track: p.track.slice().sort((x, y) => x.t - y.t) }, a) : null, p.name + (p.client ? ' · ' + p.client : ''));
+      log('duoProj', { i, id });
+    } catch (e) { log('duoErr', { msg: String(e && e.message || e) }); }
+  }
+  sides.forEach((d, i) => {
+    d.el.querySelector('input[data-a="file"]').addEventListener('change', e => { const f = e.target.files && e.target.files[0]; if (f) setVideo(i, f, null, f.name); e.target.value = ''; });
+    d.el.querySelector('[data-a="proj"]').addEventListener('click', () => openList(i ? 'duoB' : 'duoA'));
+    d.el.querySelector('[data-a="back"]').addEventListener('click', () => nudge(i, -1));
+    d.el.querySelector('[data-a="fwd"]').addEventListener('click', () => nudge(i, 1));
+  });
+  $('dPlay').addEventListener('click', () => playing ? stop() : play());
+  $('dPrev').addEventListener('click', () => step(-1));
+  $('dNext').addEventListener('click', () => step(1));
+  $('dSeek').addEventListener('input', e => { if (playing) stop(); seekAll(+e.target.value); });
+  $('dSync').addEventListener('click', sync);
+  $('dOver').addEventListener('change', ui);
+  $('dRate').addEventListener('change', () => { for (const d of sides) d.v.playbackRate = +$('dRate').value; });
+  window.addEventListener('resize', () => { if (S.duo) ui(); });
+  document.addEventListener('keydown', e => {
+    if (!S.duo || $('duo').hidden) return;
+    const t = e.target, tag = t && t.tagName; if (tag === 'INPUT' && t.type !== 'range' && t.type !== 'checkbox' || tag === 'SELECT' || tag === 'TEXTAREA') return;
+    if (e.key === ' ') { if (tag === 'BUTTON') t.blur(); playing ? stop() : play(); e.preventDefault(); }
+    else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { for (let k = 0; k < (e.shiftKey ? 10 : 1); k++) step(e.key === 'ArrowLeft' ? -1 : 1); e.preventDefault(); }
+  });
+  return { open, close, pickProj };
+})();
+$('duoFiles').addEventListener('change', e => { const f = e.target.files; if (f && f.length) Duo.open(f); e.target.value = ''; });
 
 setMode('idle'); metrics();
 }

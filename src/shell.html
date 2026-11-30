@@ -48,7 +48,7 @@ button:focus-visible,select:focus-visible,input:focus-visible,.btn:focus-within{
 .prog i{display:block;height:100%;width:0;background:var(--red)}
 .tr{display:grid;grid-template-columns:auto auto auto minmax(0,1fr) auto;gap:8px;align-items:center;margin-top:8px}
 .tr input[type=range]{width:100%;accent-color:var(--red);height:44px}
-#tm{font:600 18px 'Barlow Condensed',sans-serif;font-variant-numeric:tabular-nums;white-space:nowrap}
+#tm,#dTm{font:600 18px 'Barlow Condensed',sans-serif;font-variant-numeric:tabular-nums;white-space:nowrap;width:5.2em;text-align:right}
 .tbar{position:relative;height:14px;margin:6px 0 2px;background:var(--line);border-radius:7px;cursor:pointer;touch-action:none}
 .tbar i{position:absolute;top:0;bottom:0;left:0;width:100%;background:var(--red);opacity:.35;border-radius:7px}
 .tbar b{position:absolute;top:-3px;bottom:-3px;width:3px;margin-left:-1px;background:var(--ink);border-radius:2px}
@@ -96,6 +96,15 @@ body.trimming #tlbl{font-weight:600;color:var(--ink)}
 .modal{position:fixed;inset:0;z-index:60;background:rgba(0,0,0,.45);display:grid;place-items:center;padding:12px}
 .sheet{background:var(--card);color:var(--ink);border-radius:16px;width:min(520px,100%);max-height:88vh;overflow:auto;padding:16px 18px;box-shadow:0 20px 60px rgba(0,0,0,.35)}
 .sheet.wide{width:min(760px,100%)}
+.btn.sec{background:var(--card);color:var(--ink);border:1px solid var(--line)}.btn.sm{min-height:36px;padding:0 10px;font-size:14px}
+.duo{margin-top:6px}.duohead{gap:10px}
+.duo-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px;align-items:start}
+.dst{position:relative;background:#000;border-radius:10px;overflow:hidden;min-height:160px;display:grid;place-items:center}
+.dst video{display:block;width:100%;max-height:72vh;object-fit:contain}.dst canvas{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.dempty{position:absolute;color:#888;font-size:14px}.dst.has .dempty{display:none}
+.dlab{min-height:2.6em;margin:4px 2px 0;line-height:1.3}
+.dctl{display:grid;grid-template-columns:1fr 1fr 44px 44px;gap:6px;margin:4px 0}.dctl button,.dctl .btn{min-height:36px;padding:0 8px;font-size:14px;justify-content:center;white-space:nowrap}
+@media(max-width:700px){.dctl{grid-template-columns:1fr 1fr}}
 .chrow{margin:0 0 6px}.chrow .legend{margin:0}
 .bhead{grid-column:1/-1;font-weight:600;margin:10px 0 0}
 .btab{grid-column:1/-1;width:100%;border-collapse:collapse;font-size:14px;margin-top:4px}
@@ -169,18 +178,19 @@ kbd{font:600 12px ui-monospace,monospace;border:1px solid var(--line);border-bot
   #stage{border-radius:10px}
   select,button{min-height:40px}
 }
-@media(max-width:600px){h1{font-size:26px}.tr{grid-template-columns:auto auto auto minmax(0,1fr)}.tr #tm{grid-column:1/-1}.m .v{font-size:28px}}
+@media(max-width:600px){h1{font-size:26px}.tr{grid-template-columns:auto auto auto minmax(0,1fr)}.tr #tm,.tr #dTm{grid-column:1/-1;text-align:left}.m .v{font-size:28px}}
 </style>
 </head>
 <body>
 <main>
-<header><h1>Weightlifting <b>Analyzer</b></h1><span class="ver">v0.4.4 · dráha a rýchlosť činky · prototyp</span><span id="fname" class="fname"></span><button id="backBtn" class="hbtn" hidden>← Iné video</button><button id="projBtn" class="hbtn">Moje analýzy</button></header>
+<header><h1>Weightlifting <b>Analyzer</b></h1><span class="ver">v0.5.0 · dráha a rýchlosť činky · prototyp</span><span id="fname" class="fname"></span><button id="backBtn" class="hbtn" hidden>← Iné video</button><button id="projBtn" class="hbtn">Moje analýzy</button></header>
 <ol id="steps" class="steps" hidden><li id="st1"><b>1</b> Strih</li><li id="st2"><b>2</b> Analýza</li></ol>
 
 <section id="pick" class="pick">
   <label class="btn">Vybrať video<input id="file" type="file" accept="video/*"></label>
   <button id="pickProj" hidden></button>
-  <p class="desk ver">alebo video pretiahni myšou kamkoľvek do tohto okna</p>
+  <label class="btn sec">Dve videá vedľa seba<input id="duoFiles" type="file" accept="video/*" multiple></label>
+  <p class="desk ver">alebo video (aj dve naraz) pretiahni myšou kamkoľvek do tohto okna</p>
   <ol>
     <li>Nahraj zboku, telefón na statíve, kolmo na pohyb, vo výške bokov, aspoň 3–4 m od vzpierača.</li>
     <li>V zábere celý vzpierač a celý bližší kotúč po celý čas. Čím viac fps, tým presnejšie.</li>
@@ -311,6 +321,24 @@ kbd{font:600 12px ui-monospace,monospace;border:1px solid var(--line);border-bot
     </details>
   </div>
  </aside>
+</section>
+<section id="duo" class="duo" hidden>
+  <div class="row duohead"><b>Dve videá vedľa seba</b><span class="ver" id="dHint">Vyber dve videá alebo dve uložené analýzy.</span></div>
+  <div class="duo-grid">
+    <div class="dside" id="dA">
+      <div class="dst"><video playsinline muted preload="auto"></video><canvas></canvas><span class="dempty">Ľavé video</span></div>
+      <div class="dlab ver"></div>
+      <div class="row dctl"><label class="btn sm sec">Video…<input type="file" accept="video/*" data-a="file"></label><button data-a="proj">Uložená…</button><button data-a="back" title="Posunúť len toto video o snímku späť">◀︎</button><button data-a="fwd" title="Posunúť len toto video o snímku dopredu">▶︎</button></div>
+    </div>
+    <div class="dside" id="dB">
+      <div class="dst"><video playsinline muted preload="auto"></video><canvas></canvas><span class="dempty">Pravé video</span></div>
+      <div class="dlab ver"></div>
+      <div class="row dctl"><label class="btn sm sec">Video…<input type="file" accept="video/*" data-a="file"></label><button data-a="proj">Uložená…</button><button data-a="back" title="Posunúť len toto video o snímku späť">◀︎</button><button data-a="fwd" title="Posunúť len toto video o snímku dopredu">▶︎</button></div>
+    </div>
+  </div>
+  <div class="tr"><button id="dPrev" aria-label="Snímka späť">◀︎</button><button id="dPlay" aria-label="Prehrať">▶︎</button><button id="dNext" aria-label="Snímka dopredu">▶︎|</button><input id="dSeek" type="range" min="0" max="1" step="0.001" value="0" aria-label="Spoločná pozícia"><span id="dTm">0,000 s</span></div>
+  <div class="row"><button id="dSync" title="Aktuálne snímky oboch videí budú spoločný štart">Zarovnať: štart = teraz</button><select id="dRate" aria-label="Rýchlosť prehrávania"><option value="1">1×</option><option value="0.5">0,5×</option><option value="0.25" selected>0,25×</option><option value="0.1">0,1×</option></select><label class="chk"><input id="dOver" type="checkbox" checked> Dráha a kostra</label></div>
+  <p class="ver">Zarovnanie: tlačidlami ◀︎ ▶︎ pod videom posuň každé video na rovnaký moment (napr. odlep činky), potom stlač Zarovnať. Uložené analýzy sa zarovnajú na odlep automaticky.</p>
 </section>
 <div id="drop" class="drop" hidden>Pusti video sem</div>
 <div id="saveDlg" class="modal" hidden><div class="sheet" role="dialog" aria-label="Uložiť analýzu">
