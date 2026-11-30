@@ -1,5 +1,5 @@
 // Weightlifting Analyzer – offline: aplikácia sa uloží do telefónu; videá idú na internet len pri zapnutej synchronizácii (vlastný účet)
-const CACHE = 'wla-v0.5.0';
+const CACHE = 'wla-v0.5.1';
 const SHELL = ['./', './index.html', './manifest.webmanifest', './icon-192.png', './icon-512.png', './apple-touch-icon.png', './vendor/supabase.js'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL.map(u => new Request(u, { cache: 'reload' })))).then(() => self.skipWaiting())); });
 self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE && k !== 'wla-ffmpeg' && k !== 'wla-pose').map(k => caches.delete(k)))).then(() => self.clients.claim())); });

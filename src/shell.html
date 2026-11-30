@@ -183,7 +183,7 @@ kbd{font:600 12px ui-monospace,monospace;border:1px solid var(--line);border-bot
 </head>
 <body>
 <main>
-<header><h1>Weightlifting <b>Analyzer</b></h1><span class="ver">v0.5.0 · dráha a rýchlosť činky · prototyp</span><span id="fname" class="fname"></span><button id="backBtn" class="hbtn" hidden>← Iné video</button><button id="projBtn" class="hbtn">Moje analýzy</button></header>
+<header><h1>Weightlifting <b>Analyzer</b></h1><span class="ver">v0.5.1 · dráha a rýchlosť činky · prototyp</span><span id="fname" class="fname"></span><button id="backBtn" class="hbtn" hidden>← Iné video</button><button id="projBtn" class="hbtn">Moje analýzy</button></header>
 <ol id="steps" class="steps" hidden><li id="st1"><b>1</b> Strih</li><li id="st2"><b>2</b> Analýza</li></ol>
 
 <section id="pick" class="pick">
@@ -235,7 +235,7 @@ kbd{font:600 12px ui-monospace,monospace;border:1px solid var(--line);border-bot
   <div id="p-res" class="panel">
     <h3>Výsledky</h3>
     <h2>Metriky</h2>
-    <div class="row"><button id="save" class="pri" disabled title="Uložiť analýzu (Cmd/Ctrl+S)">Uložiť analýzu</button><button id="cmpBtn" disabled>Porovnať s…</button><button id="cmpClr" hidden>Zrušiť porovnanie</button><span id="savedAs" class="ver"></span></div>
+    <div class="row"><button id="save" class="pri" disabled title="Uložiť analýzu (Cmd/Ctrl+S)">Uložiť analýzu</button><button id="cmpBtn" disabled>Porovnať s…</button><button id="duoAdd" disabled title="Otvorí túto analýzu vľavo a vedľa nej ďalšie video">Pridať video vedľa</button><button id="cmpClr" hidden>Zrušiť porovnanie</button><span id="savedAs" class="ver"></span></div>
     <div id="cmpBox" class="mets" hidden></div>
     <ul class="warn" id="warn"></ul>
     <div class="mets" id="mets"></div>
@@ -323,7 +323,7 @@ kbd{font:600 12px ui-monospace,monospace;border:1px solid var(--line);border-bot
  </aside>
 </section>
 <section id="duo" class="duo" hidden>
-  <div class="row duohead"><b>Dve videá vedľa seba</b><span class="ver" id="dHint">Vyber dve videá alebo dve uložené analýzy.</span></div>
+  <div class="row duohead"><button id="duoBack" hidden>← Späť na analýzu</button><b>Dve videá vedľa seba</b><span class="ver" id="dHint">Vyber dve videá alebo dve uložené analýzy.</span></div>
   <div class="duo-grid">
     <div class="dside" id="dA">
       <div class="dst"><video playsinline muted preload="auto"></video><canvas></canvas><span class="dempty">Ľavé video</span></div>

@@ -8,7 +8,7 @@ const S = { tin: 0, tout: 0, loupe: null, W: 0, H: 0, k: 1, cal: null, track: []
 const fmt = P.fmt;
 
 /* ---------- diagnostický záznam (ukladá sa do databázy artefaktu, číta ho Claude) ---------- */
-const VER = '0.5.0';
+const VER = '0.5.1';
 const SID = new Date().toISOString().slice(0, 19).replace(/[-:T]/g, '') + '-' + Math.random().toString(36).slice(2, 6);
 const LOG = []; let logDirty = false, dbDoc = null, flushing = false;
 function log(ev, data) {
@@ -69,6 +69,7 @@ function ui() {
   $('calib').disabled = S.busy; $('nextc').hidden = !(S.cands && S.cands.length > 1) || S.busy || S.mode !== 'ready'; $('manual').disabled = S.busy;
   $('prog').hidden = !S.busy;
   $('bodyRun').disabled = S.busy || !S.W;
+  if ($('duoAdd')) $('duoAdd').disabled = !S.file || S.busy || S.phase === 'trim';
   if ($('save')) saveUI();
   if ($('retrim')) $('retrim').hidden = !S.orig || S.busy;
   if (S.W) trimUI();
@@ -1469,7 +1470,7 @@ async function cmpProject(id) {
 }
 function cmpUI() {
   const C = S.cmp, box = $('cmpBox');
-  $('cmpBtn').disabled = !S.res || S.busy; $('cmpClr').hidden = !C;
+  $('cmpBtn').disabled = !S.res || S.busy; $('duoAdd').disabled = !S.file || S.busy || S.phase === 'trim'; $('cmpClr').hidden = !C;
   [...$('chSel').options].forEach(o => { if (o.value.startsWith('cmp')) o.hidden = !C; });
   if (!C || !S.res) { box.innerHTML = ''; box.hidden = true; if (!C && $('chSel').value.startsWith('cmp')) $('chSel').value = 'bar'; return; }
   const a = S.res.m, b = C.res.m, ab = S.bres && S.bres.m, bb = C.bres && C.bres.m;
@@ -1580,6 +1581,7 @@ const Duo = (() => {
       // analýza: zarovnať na odlep činky; inak začiatok videa (alebo začiatok strihu)
       d.off = a ? a.res.T[a.res.m.iStart] : 0;
       label(i); seekAll(0);
+      if (sides.every(x => x.v.src) && /^Vyber|^Vpravo/.test($('dHint').textContent)) $('dHint').textContent = sides.every(x => x.a) ? 'Obe analýzy sú zarovnané na odlep činky.' : 'Posuň video bez analýzy na odlep činky (◀︎ ▶︎ pod ním) a stlač Zarovnať.';
     };
     d.v.onseeked = () => drawSide(d);
   }
@@ -1590,8 +1592,16 @@ const Duo = (() => {
     const parts = [m.vmax != null ? 'Vmax ' + fmt(m.vmax) + ' m/s' : '', m.ymax != null ? 'Ymax ' + fmt(m.ymax) + ' m' : '', m.drop != null ? 'pokles ' + fmt(m.drop * 100, 1) + ' cm' : '', b && b.vHipDown != null ? 'presun ' + fmt(b.vHipDown) + ' m/s' : ''].filter(Boolean);
     d.lab.innerHTML = `<b>${esc(d.name)}</b><br>${parts.join(' · ')}`;
   }
-  function open(files) {
+  function open(files, fromApp) {
     $('pick').hidden = true; $('app').hidden = true; $('duo').hidden = false; $('backBtn').hidden = false; S.duo = true;
+    S.duoFromApp = !!fromApp; $('duoBack').hidden = !fromApp;
+    if (fromApp) {
+      v.pause();
+      const a = S.res ? { track: S.track.slice().sort((x, y) => x.t - y.t), res: S.res, bres: S.bres } : null;
+      setVideo(0, S.file, a, S.proj ? S.proj.name + (S.proj.client ? ' · ' + S.proj.client : '') : (S.file.name || 'Aktuálna analýza'));
+      $('dHint').textContent = 'Vpravo vyber ďalšie video (Video…) alebo uloženú analýzu (Uložená…).';
+      log('duo', { fromApp: 1 }); window.scrollTo(0, 0); return;
+    }
     const fs = [...(files || [])].filter(f => /^video\//.test(f.type) || /\.(mov|mp4|m4v|webm)$/i.test(f.name));
     fs.slice(0, 2).forEach((f, i) => setVideo(i, f, null, f.name));
     $('dHint').textContent = fs.length >= 2 ? 'Posuň každé video na odlep činky (◀︎ ▶︎ pod videom) a stlač Zarovnať.' : fs.length === 1 ? 'Vyber ešte pravé video (tlačidlo Video pod ním) alebo uloženú analýzu.' : 'Vyber dve videá alebo dve uložené analýzy.';
@@ -1600,8 +1610,9 @@ const Duo = (() => {
   function close() {
     stop();
     for (const d of sides) { d.v.pause(); d.v.removeAttribute('src'); d.v.load(); if (d.url) URL.revokeObjectURL(d.url); d.url = null; d.a = null; d.name = ''; d.lab.innerHTML = ''; d.el.querySelector('.dst').classList.remove('has'); d.cv.getContext('2d').clearRect(0, 0, d.cv.width, d.cv.height); }
-    $('duo').hidden = true; S.duo = false;
+    $('duo').hidden = true; S.duo = false; S.duoFromApp = false; $('duoBack').hidden = true;
   }
+  function backToApp() { close(); $('app').hidden = false; fit(); seekTo(v.currentTime).then(refresh); window.scrollTo(0, 0); }
   async function pickProj(i, id) {
     try {
       const p = await DB.get('projects', id); if (!p) return;
@@ -1632,8 +1643,10 @@ const Duo = (() => {
     if (e.key === ' ') { if (tag === 'BUTTON') t.blur(); playing ? stop() : play(); e.preventDefault(); }
     else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { for (let k = 0; k < (e.shiftKey ? 10 : 1); k++) step(e.key === 'ArrowLeft' ? -1 : 1); e.preventDefault(); }
   });
+  $('duoBack').addEventListener('click', backToApp);
   return { open, close, pickProj };
 })();
+$('duoAdd').addEventListener('click', () => { if (S.file && !S.busy) Duo.open(null, true); });
 $('duoFiles').addEventListener('change', e => { const f = e.target.files; if (f && f.length) Duo.open(f); e.target.value = ''; });
 
 setMode('idle'); metrics();
