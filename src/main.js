@@ -8,7 +8,7 @@ const S = { tin: 0, tout: 0, loupe: null, W: 0, H: 0, k: 1, cal: null, track: []
 const fmt = P.fmt;
 
 /* ---------- diagnostický záznam (ukladá sa do databázy artefaktu, číta ho Claude) ---------- */
-const VER = '0.6.0';
+const VER = '0.6.1';
 const SID = new Date().toISOString().slice(0, 19).replace(/[-:T]/g, '') + '-' + Math.random().toString(36).slice(2, 6);
 const LOG = []; let logDirty = false, dbDoc = null, flushing = false;
 function log(ev, data) {
@@ -947,7 +947,7 @@ $('copy').addEventListener('click', async () => {
 /* ---------- kreslenie na video ---------- */
 const col = f => `hsl(${Math.round(220 - 220 * Math.min(1, Math.max(0, f)))} 90% 50%)`;
 function label(c, text, x, y) {
-  const d = dpr(); c.font = `600 ${13 * d}px Inter, system-ui, sans-serif`;
+  const d = dpr(); c.font = `600 ${13 * d}px system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif`;
   const w = c.measureText(text).width + 10 * d, h = 20 * d;
   const cw = c.canvas.width, chh = c.canvas.height, lx = Math.min(cw - w - 2, Math.max(2, x)), ly = Math.min(chh - h - 2, Math.max(2, y));
   c.fillStyle = 'rgba(0,0,0,.72)'; c.fillRect(lx, ly, w, h);
@@ -1068,7 +1068,7 @@ function chart() {
   cv.width = Math.round(r.width * D); cv.height = Math.round(r.height * D);
   const c = cv.getContext('2d'), ink = getComputedStyle(document.body).color, mute = getComputedStyle(document.querySelector('.ver') || document.body).color;
   c.clearRect(0, 0, cv.width, cv.height);
-  c.font = `${12 * D}px Inter, system-ui, sans-serif`; c.textBaseline = 'middle';
+  c.font = `${12 * D}px system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif`; c.textBaseline = 'middle';
   if (!S.res) { c.fillStyle = mute; c.fillText('Graf sa zobrazí po analýze.', 16 * D, cv.height / 2); return; }
   const mode = $('chSel').value, bodyMode = mode === 'body', cmpMode = mode.startsWith('cmp') && S.cmp;
   $('legBar').hidden = bodyMode || cmpMode; $('legBody').hidden = !bodyMode; $('legCmp').hidden = !cmpMode;
@@ -1091,7 +1091,7 @@ function chart() {
   for (let t = 0; t <= t1 - t0 + 1e-6; t += step) c.fillText(fmt(t, step < 1 ? 1 : 0) + ' s', X(t0 + t), cv.height - 10 * D);
   const m = R.m, multi = m.reps && m.reps.length > 1, marks = multi ? [] : [['štart', m.iStart], ['Vmax', m.iVmax], ['Ymax', m.iYmax], ['zachytenie', m.iCatch]].filter(x => x[1] != null);
   if (multi) { // séria: zvýraznené zdvihy s číslom opakovania
-    for (const r of m.reps) { const a = X(T[r.iUp0]), b = X(T[r.iUp1]); c.fillStyle = 'rgba(46,158,91,.12)'; c.fillRect(a, Tp, b - a, H); c.fillStyle = mute; c.textAlign = 'center'; c.font = `600 ${13 * D}px Inter, system-ui, sans-serif`; c.fillText(String(r.n), (a + b) / 2, Tp + H - 8 * D); c.font = `${12 * D}px Inter, system-ui, sans-serif`; }
+    for (const r of m.reps) { const a = X(T[r.iUp0]), b = X(T[r.iUp1]); c.fillStyle = 'rgba(15,118,110,.12)'; c.fillRect(a, Tp, b - a, H); c.fillStyle = mute; c.textAlign = 'center'; c.font = `600 ${13 * D}px system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif`; c.fillText(String(r.n), (a + b) / 2, Tp + H - 8 * D); c.font = `${12 * D}px system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif`; }
   }
   c.setLineDash([3 * D, 4 * D]); c.strokeStyle = 'rgba(128,128,128,.6)';
   marks.forEach(([nm, i], k) => { const x = X(T[i]); c.beginPath(); c.moveTo(x, Tp); c.lineTo(x, Tp + H); c.stroke(); c.fillStyle = mute; const right = x + c.measureText(nm).width + 6 * D > L + W; c.textAlign = right ? 'right' : 'left'; c.fillText(nm, right ? x - 3 * D : x + 3 * D, Tp + 6 * D + (k % 2) * 13 * D); });
@@ -1417,7 +1417,7 @@ function renderList() {
     const u = p.sum || {};
     const met = [u.vmax != null ? fmt(u.vmax) + ' m/s' : '', u.ymax != null ? fmt(u.ymax) + ' m' : '', u.drop != null ? 'pokles ' + fmt(u.drop * 100, 1) + ' cm' : '', u.pmax != null ? fmt(u.pmax, 0) + ' W' : ''].filter(Boolean).join(' · ');
     return `<li data-id="${esc(p.id)}">${p.thumb ? `<img src="${esc(p.thumb)}" alt="">` : '<span class="noimg"></span>'}
-      <div class="pi"><b>${esc(p.name)}</b><span>${esc(p.client || 'bez klienta')} · ${esc(fdate(p.updated))}${Cloud.user() ? (Cloud.isSynced(p.id) ? ' · ☁ v cloude' : ' · čaká na sync') : ''}</span><span>${esc(met)}</span>${p.note ? `<span class="pn">${esc(p.note)}</span>` : ''}</div>
+      <div class="pi"><b>${esc(p.name)}</b><span>${esc(p.client || 'bez klienta')} · ${esc(fdate(p.updated))}${Cloud.user() ? (Cloud.isSynced(p.id) ? ' · v cloude' : ' · čaká na sync') : ''}</span><span>${esc(met)}</span>${p.note ? `<span class="pn">${esc(p.note)}</span>` : ''}</div>
       <div class="pb">${S.listMode.startsWith('duo') ? '<button data-a="duo" class="pri">Vybrať</button>' : S.listMode === 'cmp' ? (p.id === S.projId ? '<span class="ver">otvorená</span>' : '<button data-a="cmp" class="pri">Porovnať</button>') : '<button data-a="open">Otvoriť</button><button data-a="del">Vymazať</button>'}</div></li>`;
   }).join('');
 }
@@ -1620,7 +1620,7 @@ const histCache = new Map(), fkg = x => fmt(x, Math.round(x) === x ? 0 : 1);
 async function histUI() {
   const box = $('histBox'), client = (S.proj && S.proj.client || '').trim(), ex = $('kind').value;
   if (!S.res) { box.hidden = true; return; }
-  if (!client) { box.hidden = false; box.innerHTML = '<div class="bhead">História klienta</div><p class="ver">Ulož analýzu s menom klienta a uvidíš porovnanie s jeho posledným a najlepším pokusom v tomto cviku.</p>'; return; }
+  if (!client) { box.hidden = false; box.innerHTML = '<div class="bhead">História klienta</div><p class="ver bnote">Ulož analýzu s menom klienta a uvidíš porovnanie s jeho posledným a najlepším pokusom v tomto cviku.</p>'; return; }
   const key = client.toLowerCase(), all = (await DB.all('projects')).filter(p => p.id !== S.projId && (p.client || '').trim().toLowerCase() === key && p.set && p.set.kind === ex && p.track && p.track.length > 5);
   const rows = [];
   for (const p of all) {
@@ -1632,7 +1632,7 @@ async function histUI() {
   const k = S.res.m.kind, speed = r => { const m = r.a.res.m; return k === 'A' || k === 'B' ? m.vmax : m.reps && m.reps.length ? m.repBest : m.vup; };
   const sp = k === 'A' || k === 'B' ? 'Vmax' : 'Priem. hore';
   box.hidden = false;
-  if (!rows.length) { box.innerHTML = `<div class="bhead">História: ${esc(client)} · ${esc(KIND_NAME[ex])}</div><p class="ver">Toto je prvá uložená analýza tohto cviku u klienta. Ďalšie sa s ňou budú porovnávať.</p>`; return; }
+  if (!rows.length) { box.innerHTML = `<div class="bhead">História: ${esc(client)} · ${esc(KIND_NAME[ex])}</div><p class="ver bnote">Toto je prvá uložená analýza tohto cviku u klienta. Ďalšie sa s ňou budú porovnávať.</p>`; return; }
   rows.sort((x, y) => x.date - y.date);
   const last = rows[rows.length - 1], maxKg = Math.max(...rows.map(r => r.kg)), best = rows.reduce((b, r) => !b || r.kg > b.kg || r.kg === b.kg && speed(r) > speed(b) ? r : b, null);
   const pr = cur.kg > 0 && cur.kg > maxKg;

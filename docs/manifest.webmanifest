@@ -1,17 +1,30 @@
 {
-  "name": "Weightlifting Analyzer",
-  "short_name": "WL Analyzer",
-  "description": "Analýza dráhy a rýchlosti činky z videa – vzpieranie, drepy, ťahy.",
+  "name": "Patience Builds Strength Weightlifting Analyzer",
+  "short_name": "PBS Analyzer",
+  "description": "Analýza dráhy a rýchlosti činky, tela a sérií z videa – Patience Builds Strength.",
   "lang": "sk",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
   "orientation": "portrait",
-  "background_color": "#161616",
-  "theme_color": "#161616",
+  "background_color": "#18181b",
+  "theme_color": "#18181b",
   "icons": [
-    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png" },
-    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png" },
-    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+    {
+      "src": "icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    },
+    {
+      "src": "icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
   ]
 }

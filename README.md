@@ -1,4 +1,4 @@
-# Weightlifting Analyzer
+# Patience Builds Strength Weightlifting Analyzer
 
 Analýza vzpierania z videa priamo v telefóne alebo počítači: dráha a rýchlosť činky, výška, pokles, slučka, čas podsedu, výkon a sila, uhly kreslené na videu.
 

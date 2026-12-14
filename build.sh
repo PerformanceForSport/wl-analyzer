@@ -9,8 +9,8 @@ s=s.replace('<meta name="viewport" content="width=device-width,initial-scale=1">
  '<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">\n'
  '<link rel="manifest" href="manifest.webmanifest">\n<link rel="apple-touch-icon" href="apple-touch-icon.png">\n'
  '<meta name="apple-mobile-web-app-capable" content="yes">\n<meta name="mobile-web-app-capable" content="yes">\n'
- '<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">\n<meta name="apple-mobile-web-app-title" content="WL Analyzer">\n'
- '<meta name="theme-color" content="#161616">')
+ '<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">\n<meta name="apple-mobile-web-app-title" content="PBS Analyzer">\n'
+ '<meta name="theme-color" content="#18181b">')
 s=s.replace('main{max-width:1100px;margin:0 auto;padding:14px max(3vw,12px) 40px}',
  'main{max-width:1100px;margin:0 auto;padding:calc(14px + env(safe-area-inset-top)) max(3vw,12px,env(safe-area-inset-right)) calc(40px + env(safe-area-inset-bottom)) max(3vw,12px,env(safe-area-inset-left))}')
 s=s.replace('</body>','<script>if("serviceWorker" in navigator){navigator.serviceWorker.register("sw.js",{updateViaCache:"none"}).then(function(r){r.update()}).catch(function(){})}</script>\n</body>')
