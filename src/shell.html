@@ -115,6 +115,13 @@ body.trimming #tlbl{font-weight:600;color:var(--ink)}
 .btab th,.btab td{text-align:right;padding:6px 6px;border-bottom:1px solid var(--line)}.btab th:first-child,.btab td:first-child{text-align:left}
 .btab tbody tr{cursor:pointer}.btab tbody tr:hover{background:rgba(127,127,127,.12)}
 .bnote{grid-column:1/-1;margin:4px 0 0}
+.tscroll{grid-column:1/-1;overflow-x:auto;-webkit-overflow-scrolling:touch}.tscroll .btab{min-width:100%}.btab.reps td,.btab.reps th{white-space:nowrap}
+.btab tr.curr td{font-weight:600;background:rgba(127,127,127,.1)}
+.pr{color:#2e9e5b;font-weight:700}span.pr{font-size:11px;border:1px solid #2e9e5b;border-radius:4px;padding:0 4px;margin-left:4px}
+.hist{grid-column:1/-1;margin:4px 0;padding-left:18px;line-height:1.45;font-size:14px}
+.fixbox{border:1px solid var(--line);border-left:4px solid var(--red);border-radius:10px;padding:10px 12px;margin:8px 0;background:var(--card)}
+.fixhead{font-weight:700;margin-bottom:4px}.fixes{margin:0;padding-left:20px}.fixes li{margin:6px 0;cursor:pointer}.fixes li span{display:block;color:var(--mute);font-size:13.5px}
+.qual{margin-top:8px;font-size:13.5px;padding-top:8px;border-top:1px solid var(--line)}.qual ul{margin:4px 0 0;padding-left:18px}.qual.bad b{color:var(--red)}
 .warn li.chead{background:none;border:0;padding:4px 0;font-weight:600;cursor:default}
 .warn li.c-warn,.warn li.c-ok,.warn li.c-info{display:grid;grid-template-columns:22px minmax(0,1fr) auto;column-gap:8px;align-items:baseline}
 .warn li .cr{grid-column:2/-1;color:var(--mute);font-size:12px}
@@ -187,7 +194,7 @@ kbd{font:600 12px ui-monospace,monospace;border:1px solid var(--line);border-bot
 </head>
 <body>
 <main>
-<header><h1>Weightlifting <b>Analyzer</b></h1><span class="ver">v0.5.5 · dráha a rýchlosť činky · prototyp</span><span id="fname" class="fname"></span><button id="duoRet" class="hbtn pri" hidden>← Späť vedľa seba</button><button id="backBtn" class="hbtn" hidden>← Iné video</button><button id="projBtn" class="hbtn">Moje analýzy</button></header>
+<header><h1>Weightlifting <b>Analyzer</b></h1><span class="ver">v0.6.0 · dráha a rýchlosť činky · prototyp</span><span id="fname" class="fname"></span><button id="duoRet" class="hbtn pri" hidden>← Späť vedľa seba</button><button id="backBtn" class="hbtn" hidden>← Iné video</button><button id="projBtn" class="hbtn">Moje analýzy</button></header>
 <ol id="steps" class="steps" hidden><li id="st1"><b>1</b> Strih</li><li id="st2"><b>2</b> Analýza</li></ol>
 
 <section id="pick" class="pick">
@@ -241,6 +248,8 @@ kbd{font:600 12px ui-monospace,monospace;border:1px solid var(--line);border-bot
     <h2>Metriky</h2>
     <div class="row"><button id="save" class="pri" disabled title="Uložiť analýzu (Cmd/Ctrl+S)">Uložiť analýzu</button><button id="cmpBtn" disabled>Porovnať s…</button><button id="duoAdd" disabled title="Otvorí túto analýzu vľavo a vedľa nej ďalšie video">Pridať video vedľa</button><button id="cmpClr" hidden>Zrušiť porovnanie</button><span id="savedAs" class="ver"></span></div>
     <div id="cmpBox" class="mets" hidden></div>
+    <div id="fixBox" class="fixbox" hidden></div>
+    <div id="histBox" class="mets" hidden></div>
     <ul class="warn" id="warn"></ul>
     <div class="mets" id="mets"></div>
   </div>

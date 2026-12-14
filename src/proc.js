@@ -97,8 +97,11 @@ const P = (() => {
       m.iYmax = i >= n - 1 ? argmax(y, m.iStart, n - 1) : argmax(y, i, j);
     }
     m.ymax = y[m.iYmax];
+    // séria (drep, pozdvih): hodnoty jedného opakovania sa berú z 1. opakovania
+    const RP = k !== 'A' ? reps(T, yd, vy, k) : [];
+    if (RP.length > 1 && (k === 'D' || k === 'E')) { m.iYmax = RP[0].iTop; m.ymax = y[m.iYmax]; }
     m.iVmax = argmax(vy, m.iStart, Math.max(m.iStart, m.iYmax)); m.vmax = vy[m.iVmax];
-    m.iLow = argmin(y, m.iStart, m.iYmax);
+    m.iLow = RP.length > 1 && (k === 'D' || k === 'E') ? RP[0].iBottom : argmin(y, m.iStart, m.iYmax);
     { let sum = 0, c = 0; for (let i = m.iLow; i <= m.iYmax; i++) if (vy[i] > 0.02) { sum += vy[i]; c++; } m.vmean = c ? sum / c : 0; }
     m.vup = vy[argmax(vy, m.iLow, m.iYmax)];
     { let lo = Infinity, hi = -Infinity, xl = Infinity, xh = -Infinity; for (let i = m.iStart; i < n; i++) { lo = Math.min(lo, y[i]); hi = Math.max(hi, y[i]); xl = Math.min(xl, x[i]); xh = Math.max(xh, x[i]); } m.rom = hi - lo; m.xrange = xh - xl; }
@@ -166,7 +169,61 @@ const P = (() => {
       if (o.fromFloor) m.ymaxRel = 100 * m.ymax / hm;
       if (m.dip != null) { m.dipRel = 100 * m.dip / hm; if (m.dipRel < 8 || m.dipRel > 12) warn.push({ key: 'diprel', i: m.iDip, text: `Hĺbka podrepu ${fmt(m.dipRel, 1)} % výšky (prax: 8–12 %)` }); }
     }
+    // séria: viac opakovaní (drep, pozdvih, tlaky, výťahy)
+    if (k !== 'A') {
+      const R = RP;
+      if (R.length) {
+        m.reps = R;
+        let best = 0; for (const r of R) best = Math.max(best, r.mcv);
+        for (const r of R) r.vlRel = best > 0 ? 100 * (best - r.mcv) / best : 0;
+        m.repBest = best; m.vl = R.length > 1 && best > 0 ? 100 * (best - R[R.length - 1].mcv) / best : 0;
+      }
+    }
     return { T, x, y, yd, vx, vy, ax, ay, pw, sp, m, warn, scale };
+  }
+
+  // opakovania: cik-cak extrémy výšky s hysterézou, každá zdvíhacia fáza (spodok → vrch) = 1 opakovanie
+  // kind D, C: štart hore (spúšťanie pred zdvihom); B, E: štart dole (spúšťanie po zdvihu)
+  function reps(T, yd, vy, k) {
+    const n = T.length; if (n < 8) return [];
+    let lo = Infinity, hi = -Infinity; for (let i = 0; i < n; i++) { lo = Math.min(lo, yd[i]); hi = Math.max(hi, yd[i]); }
+    const range = hi - lo; if (range < 0.08) return [];
+    const H = Math.max(0.05, 0.35 * range), ex = [];
+    let type = 0, iMax = 0, iMin = 0;
+    for (let i = 1; i < n; i++) {
+      if (yd[i] > yd[iMax]) iMax = i;
+      if (yd[i] < yd[iMin]) iMin = i;
+      if (type !== 1 && yd[iMax] - yd[i] >= H) { ex.push({ i: iMax, top: 1 }); type = 1; iMin = i; iMax = i; }
+      else if (type !== -1 && yd[i] - yd[iMin] >= H) { ex.push({ i: iMin, top: 0 }); type = -1; iMax = i; iMin = i; }
+    }
+    if (type === -1) ex.push({ i: iMax, top: 1 }); else if (type === 1) ex.push({ i: iMin, top: 0 });
+    const V = 0.05, out = [];
+    for (let e = 0; e < ex.length - 1; e++) {
+      if (ex[e].top || !ex[e + 1].top) continue;
+      const iB = ex[e].i, iT = ex[e + 1].i;
+      // zdvih: od prvého pohybu hore po spodku po dosiahnutie vrchu
+      let cs = iB; while (cs < iT && vy[cs] <= V) cs++;
+      let ip = cs; for (let i = cs; i <= iT; i++) if (vy[i] > vy[ip]) ip = i;
+      let ce = ip; while (ce < iT && vy[ce] > V) ce++;
+      if (ce <= cs) continue;
+      const r = { n: out.length + 1, iBottom: iB, iTop: iT, iUp0: cs, iUp1: ce, tUp: T[ce] - T[cs], rom: yd[iT] - yd[iB], mcv: (yd[ce] - yd[cs]) / (T[ce] - T[cs]), pv: vy[ip], iPv: ip, t0: T[cs] };
+      // spúšťanie: pred zdvihom (D, C) alebo po ňom (B, E)
+      const before = k === 'D' || k === 'C';
+      if (before) {
+        const pt = e > 0 && ex[e - 1].top ? ex[e - 1].i : 0;
+        let es = pt; while (es < iB && Math.abs(vy[es]) >= V) es++;
+        while (es < iB && vy[es] >= -V) es++;
+        let ee = cs; while (ee > es && vy[ee] >= -V) ee--;
+        if (ee > es && yd[pt] - yd[iB] > 0.5 * H) { r.tDown = T[ee] - T[es]; r.pause = Math.max(0, T[cs] - T[ee]); r.t0 = T[es]; r.iDown0 = es; }
+      } else if (e + 2 < ex.length && !ex[e + 2].top) {
+        const iB2 = ex[e + 2].i;
+        let es = iT; while (es < iB2 && vy[es] >= -V) es++;
+        let ee = iB2; while (ee > es && vy[ee] >= -V) ee--;
+        if (ee > es) { r.tDown = T[ee] - T[es]; r.hold = Math.max(0, T[es] - T[ce]); }
+      }
+      out.push(r);
+    }
+    return out;
   }
 
 
@@ -249,6 +306,6 @@ const P = (() => {
 
   function fmt(v, d = 2) { return v == null || !isFinite(v) ? '–' : v.toFixed(d).replace('.', ','); }
 
-  return { analyze, body, filtfilt, resample, median, fmt };
+  return { analyze, body, reps, filtfilt, resample, median, fmt };
 })();
 if (typeof module !== 'undefined') module.exports = P;

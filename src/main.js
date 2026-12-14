@@ -8,7 +8,7 @@ const S = { tin: 0, tout: 0, loupe: null, W: 0, H: 0, k: 1, cal: null, track: []
 const fmt = P.fmt;
 
 /* ---------- diagnostický záznam (ukladá sa do databázy artefaktu, číta ho Claude) ---------- */
-const VER = '0.5.5';
+const VER = '0.6.0';
 const SID = new Date().toISOString().slice(0, 19).replace(/[-:T]/g, '') + '-' + Math.random().toString(36).slice(2, 6);
 const LOG = []; let logDirty = false, dbDoc = null, flushing = false;
 function log(ev, data) {
@@ -798,6 +798,9 @@ const INFO = [
   [['Uhol kolena na štarte'], 'Uhol v kolene v momente odlepenia činky. 180° = vystreté koleno.', 'Z bodov bok – koleno – členok.'],
   [['Dvojité pokrčenie kolien'], 'O koľko sa kolená znovu pokrčia v prechode medzi 1. a 2. ťahom (kolená idú pod činku). Kotúč koleno často zakrýva, preto len orientačne.', 'Najväčší uhol kolena v 1. ťahu – najmenší uhol v prechode.'],
   [['Vystretie kolien v 2. ťahu'], 'Ako veľmi vzpierač vystrie kolená na konci 2. ťahu. Len orientačne (kotúč zakrýva koleno).', 'Najväčší uhol kolena po prechode.'],
+  [['Séria'], 'Appka sama rozdelí video na opakovania podľa pohybu činky hore a dole. Pri každom ukáže priemernú a maximálnu rýchlosť hore, tempo (spúšťanie, pauza, zdvih), rozsah pohybu a o koľko bolo pomalšie ako najrýchlejšie opakovanie. Pri drepe aj uhol kolena v spodnej polohe.', 'Opakovanie = zdvih o aspoň 35 % celkového rozsahu pohybu. Pohyb pod 0,05 m/s sa počíta ako pauza.'],
+  [['Pokles rýchlosti v sérii'], 'O koľko percent je posledné opakovanie pomalšie ako najrýchlejšie. Ukazuje únavu v sérii – pri tréningu podľa rýchlosti (VBT) sa séria končí pri zvolenom poklese.', '(najrýchlejšie − posledné) / najrýchlejšie × 100, z priemernej rýchlosti hore.'],
+  [['Najrýchlejšie opakovanie'], 'Najvyššia priemerná rýchlosť hore spomedzi opakovaní v sérii. Pri rovnakej váhe je to dobrý ukazovateľ formy v daný deň.', 'Zdvih činky / čas zdvihu (od pohybu hore po zastavenie hore).'],
   [['Telo vzpierača'], 'Uhly z modelu postavy, strana bližšie ku kamere. Koleno: stehno – holeň, 180° = vystreté. Bedro: trup – stehno, 180° = vystretý, viac = záklon. Trup a holeň: sklon od zvislice, kladné = dopredu. Fázy: štart = odlepenie činky, činka pri kolenách = stred kotúča nad kolenom, plné vystretie = najväčší uhol v bedre, zachytenie = činka prestane klesať. Presnosť približne ±5–10°, horšia, keď kĺb zakrýva kotúč.', '']
 ];
 function infoFor(l) {
@@ -818,7 +821,7 @@ document.addEventListener('click', e => {
 
 function metrics() {
   const box = $('mets'), wl = $('warn');
-  if (!S.res) { box.innerHTML = '<div class="m"><div class="l">Metriky sa zobrazia po analýze.</div></div>'; wl.innerHTML = ''; cmpUI(); return; }
+  if (!S.res) { box.innerHTML = '<div class="m"><div class="l">Metriky sa zobrazia po analýze.</div></div>'; wl.innerHTML = ''; cmpUI(); fixesUI(); $('histBox').hidden = true; return; }
   const m = S.res.m, k = m.kind, cm = x => fmt(x * 100, 1), fl = $('floor').checked;
   const hl = fl ? 'nad zemou' : 'od štartu';
   let h = '';
@@ -847,25 +850,26 @@ function metrics() {
     h += card('Posun činky v podrepe', cm(m.dipDrift), 'cm', 'upozornenie nad 3 cm');
     if (m.iCatch != null) { h += card('Pokles pod činku', cm(m.drop), 'cm', ''); h += card('Čas výraz → zachytenie', fmt(m.tUnder, 2), 's', ''); }
   }
+  const r1 = (k === 'D' || k === 'E') && m.reps && m.reps.length > 1 ? ' – 1. opakovanie' : '';
   if (k === 'D' || k === 'E') {
-    h += card('Max. rýchlosť hore', fmt(m.vup), 'm/s', '');
-    h += card('Priem. rýchlosť hore', fmt(m.vmean), 'm/s', 'porovnávaj s vlastnými sériami');
+    h += card('Max. rýchlosť hore' + r1, fmt(m.vup), 'm/s', '');
+    h += card('Priem. rýchlosť hore' + r1, fmt(m.vmean), 'm/s', 'porovnávaj s vlastnými sériami');
     h += card('Rozsah pohybu', cm(m.rom), 'cm', '');
     h += card('Horizontálny rozsah dráhy', cm(m.xrange), 'cm', 'menej = zvislejšia dráha');
   }
   if (m.pmax != null) {
-    const ph = k === 'C' ? 'vo výraze' : (k === 'D' || k === 'E') ? 'hore' : 'v ťahu';
+    const ph = (k === 'C' ? 'vo výraze' : (k === 'D' || k === 'E') ? 'hore' : 'v ťahu') + r1;
     h += card('Max. výkon ' + ph, fmt(m.pmax, 0), 'W', m.pmaxRel != null ? fmt(m.pmaxRel, 1) + ' W/kg telesnej hmotnosti' : 'zadaj hmotnosť vzpierača pre W/kg');
     h += card('Priem. výkon ' + ph, fmt(m.pmean, 0), 'W', m.pmeanRel != null ? fmt(m.pmeanRel, 1) + ' W/kg' : '');
-    h += card('Max. sila na činku', fmt(m.fmax, 0), 'N', fmt(m.fRel, 2) + '× hmotnosti činky');
+    h += card('Max. sila na činku' + r1, fmt(m.fmax, 0), 'N', fmt(m.fRel, 2) + '× hmotnosti činky');
     h += card('Práca ' + ph, fmt(m.work, 0), 'J', 'zdvih + pohybová energia');
   } else h += card('Výkon a sila', '–', '', 'zadaj hmotnosť činky (kg)');
   if (m.ymaxRel != null) h += card('Ymax / výška vzpierača', fmt(m.ymaxRel, 0), '%', 'koľko vysoko ide činka voči postave');
   if (m.dipRel != null) h += card('Hĺbka podrepu / výška', fmt(m.dipRel, 1), '%', 'prax: 8–12 %');
   if (+$('facing').value === 0) h += card('Smer vzpierača', m.dirAuto ? (m.dir > 0 ? 'doprava' : 'doľava') : '?', '', m.dirAuto ? 'určené automaticky' : 'nedá sa určiť – vyber ručne');
   h += card('Snímková frekvencia', fmt(m.fs, 0), 'fps', m.fs < 50 ? 'málo na ťah a podsed' : 'filter ' + fmt(m.fc, 0) + ' Hz');
-  box.innerHTML = h + bodyHTML();
-  cmpUI();
+  box.innerHTML = h + repsHTML() + bodyHTML();
+  cmpUI(); fixesUI(); histUI();
   const C = S.checks = checks(), nW = C.filter(c => c.st === 'warn').length;
   wl.innerHTML = `<li class="chead">Rozbor pokusu: ${nW ? nW + (nW === 1 ? ' upozornenie' : nW < 5 ? ' upozornenia' : ' upozornení') : 'bez upozornení'} <span class="ver">· ťukni na riadok a ukáže snímku</span></li>` +
     C.map((c, i) => `<li data-i="${i}" class="c-${c.st}"><span class="ci">${c.st === 'warn' ? '⚠︎' : c.st === 'ok' ? '✓' : 'ℹ︎'}</span><span class="cn">${c.name}</span><b>${c.val}</b><span class="cr">${c.ref}</span>${ibtn(c.name)}${itxt(c.name)}</li>`).join('');
@@ -905,6 +909,7 @@ function checks() {
     if (b.vHipDown != null) add('info', 'Rýchlosť presunu pod činku', fmt(b.vHipDown) + ' m/s', 'porovnávaj s vlastnými pokusmi', TB(b.iHipDown));
     if (b.kneeCatch != null && k === 'A') add('info', 'Hĺbka zachytenia (koleno)', dg(b.kneeCatch), b.kneeCatch > 110 ? 'zachytenie vysoko (silový)' : 'plný podsed', ph.catch && ph.catch.t);
   }
+  if (m.reps && m.reps.length > 1) add('info', 'Pokles rýchlosti v sérii', fmt(m.vl, 0) + ' %', 'orientačne: sila a výbušnosť 10–20 %, objem 20–40 %', T(m.reps[m.reps.length - 1].iUp0));
   const ord = { warn: 0, info: 1, ok: 2 };
   return out.sort((x, y) => ord[x.st] - ord[y.st]);
 }
@@ -1082,9 +1087,12 @@ function chart() {
   c.fillStyle = '#1f5fbf'; c.textAlign = 'left';
   [ylo, yhi].forEach(q => c.fillText(fmt(q, 2), L + W + 6 * D, YY(q)));
   c.fillStyle = mute; c.textAlign = 'center';
-  const step = (t1 - t0) > 2.5 ? 1 : (t1 - t0) > 1 ? 0.5 : 0.2;
-  for (let t = 0; t <= t1 - t0 + 1e-6; t += step) c.fillText(fmt(t, 1) + ' s', X(t0 + t), cv.height - 10 * D);
-  const m = R.m, marks = [['štart', m.iStart], ['Vmax', m.iVmax], ['Ymax', m.iYmax], ['zachytenie', m.iCatch]].filter(x => x[1] != null);
+  const step = tstep(t1 - t0, W / D);
+  for (let t = 0; t <= t1 - t0 + 1e-6; t += step) c.fillText(fmt(t, step < 1 ? 1 : 0) + ' s', X(t0 + t), cv.height - 10 * D);
+  const m = R.m, multi = m.reps && m.reps.length > 1, marks = multi ? [] : [['štart', m.iStart], ['Vmax', m.iVmax], ['Ymax', m.iYmax], ['zachytenie', m.iCatch]].filter(x => x[1] != null);
+  if (multi) { // séria: zvýraznené zdvihy s číslom opakovania
+    for (const r of m.reps) { const a = X(T[r.iUp0]), b = X(T[r.iUp1]); c.fillStyle = 'rgba(46,158,91,.12)'; c.fillRect(a, Tp, b - a, H); c.fillStyle = mute; c.textAlign = 'center'; c.font = `600 ${13 * D}px Inter, system-ui, sans-serif`; c.fillText(String(r.n), (a + b) / 2, Tp + H - 8 * D); c.font = `${12 * D}px Inter, system-ui, sans-serif`; }
+  }
   c.setLineDash([3 * D, 4 * D]); c.strokeStyle = 'rgba(128,128,128,.6)';
   marks.forEach(([nm, i], k) => { const x = X(T[i]); c.beginPath(); c.moveTo(x, Tp); c.lineTo(x, Tp + H); c.stroke(); c.fillStyle = mute; const right = x + c.measureText(nm).width + 6 * D > L + W; c.textAlign = right ? 'right' : 'left'; c.fillText(nm, right ? x - 3 * D : x + 3 * D, Tp + 6 * D + (k % 2) * 13 * D); });
   c.setLineDash([]);
@@ -1094,6 +1102,8 @@ function chart() {
   const ct = v.currentTime; if (ct >= t0 && ct <= t1) { c.strokeStyle = ink; c.lineWidth = 1.5 * D; c.beginPath(); c.moveTo(X(ct), Tp); c.lineTo(X(ct), Tp + H); c.stroke(); }
   cv.onpointerdown = e => { const rr = cv.getBoundingClientRect(), f = ((e.clientX - rr.left) * D - L) / W; if (f < 0 || f > 1) return; v.pause(); v.currentTime = t0 + f * (t1 - t0); };
 }
+// krok popisov času: aspoň ~48 px medzi popismi
+function tstep(dur, wpx) { for (const q of [0.1, 0.2, 0.5, 1, 2, 5, 10, 20]) if (dur / q * 48 <= wpx) return q; return 30; }
 function chartBody(cv, c, D, ink, mute) {
   const B = S.bres;
   if (!B) { c.fillStyle = mute; c.textAlign = 'left'; c.fillText(S.body ? 'Uhly tela sa nedajú vypočítať.' : 'Uhly tela sa zobrazia po Sledovať telo.', 16 * D, cv.height / 2); return; }
@@ -1103,8 +1113,8 @@ function chartBody(cv, c, D, ink, mute) {
   c.strokeStyle = 'rgba(128,128,128,.3)'; c.lineWidth = 1; c.fillStyle = mute; c.textAlign = 'right';
   for (const q of [0, 90, 180]) { c.beginPath(); c.moveTo(L, Yd(q)); c.lineTo(L + W, Yd(q)); c.stroke(); c.fillText(q + '°', L - 6 * D, Yd(q)); }
   c.textAlign = 'center';
-  const step = (t1 - t0) > 2.5 ? 1 : (t1 - t0) > 1 ? 0.5 : 0.2;
-  for (let t = 0; t <= t1 - t0 + 1e-6; t += step) c.fillText(fmt(t, 1) + ' s', X(t0 + t), cv.height - 10 * D);
+  const step = tstep(t1 - t0, W / D);
+  for (let t = 0; t <= t1 - t0 + 1e-6; t += step) c.fillText(fmt(t, step < 1 ? 1 : 0) + ' s', X(t0 + t), cv.height - 10 * D);
   const ph = B.m.ph, marks = [['štart', ph.start], ['kolená', ph.kneePass], ['vystretie', ph.ext], ['zachytenie', ph.catch]].filter(x => x[1]);
   c.setLineDash([3 * D, 4 * D]); c.strokeStyle = 'rgba(128,128,128,.6)';
   marks.forEach(([nm, q], k) => { const x = X(q.t); c.beginPath(); c.moveTo(x, Tp); c.lineTo(x, Tp + H); c.stroke(); c.fillStyle = mute; const right = x + c.measureText(nm).width + 6 * D > L + W; c.textAlign = right ? 'right' : 'left'; c.fillText(nm, right ? x - 3 * D : x + 3 * D, Tp + 6 * D + (k % 2) * 13 * D); });
@@ -1122,7 +1132,7 @@ function chartCmpVel(cv, c, D, ink, mute) {
   const X = t => L + (t + 0.2) / dur * W, Yv = q => Tp + (1 - (q - lo) / (hi - lo)) * H;
   c.strokeStyle = 'rgba(128,128,128,.35)'; c.lineWidth = 1; c.beginPath(); c.moveTo(L, Yv(0)); c.lineTo(L + W, Yv(0)); c.stroke();
   c.fillStyle = mute; c.textAlign = 'right'; [lo, 0, hi].forEach(q => c.fillText(fmt(q, 1), L - 6 * D, Yv(q)));
-  c.textAlign = 'center'; const step = dur > 2.5 ? 1 : 0.5; for (let t = 0; t <= dur - 0.2 + 1e-6; t += step) c.fillText(fmt(t, 1) + ' s', X(t), cv.height - 10 * D);
+  c.textAlign = 'center'; const step = tstep(dur, W / D); for (let t = 0; t <= dur - 0.2 + 1e-6; t += step) c.fillText(fmt(t, step < 1 ? 1 : 0) + ' s', X(t), cv.height - 10 * D);
   const line = (R, s0, colr, dash) => { c.setLineDash(dash ? [6 * D, 5 * D] : []); c.strokeStyle = colr; c.lineWidth = 2.2 * D; c.beginPath(); for (let i = 0; i < R.T.length; i++) { const x = X(R.T[i] - s0); i ? c.lineTo(x, Yv(R.vy[i])) : c.moveTo(x, Yv(R.vy[i])); } c.stroke(); c.setLineDash([]); };
   line(B, sb, '#d63cbd', true); line(A, sa, '#d7261e', false);
   const ct = v.currentTime - sa; if (ct >= -0.2 && ct <= dur) { c.strokeStyle = ink; c.lineWidth = 1.5 * D; c.beginPath(); c.moveTo(X(ct), Tp); c.lineTo(X(ct), Tp + H); c.stroke(); }
@@ -1377,7 +1387,7 @@ async function doSave(asNew) {
     $('fname').textContent = name + (client ? ' · ' + client : '');
     $('saveDlg').hidden = true; saveUI(); projCount();
     $('hint').textContent = 'Analýza uložená: ' + name + '. Nájdeš ju v Moje analýzy.';
-    Cloud.sync();
+    Cloud.sync(); histUI();
     log('saved', { id: proj.id, asNew: !!asNew, pts: S.track.length });
   } catch (e) {
     log('saveErr', { msg: String(e && e.message || e) });
@@ -1532,6 +1542,122 @@ $('cLogout').addEventListener('click', () => Cloud.signOut());
 window.addEventListener('online', () => Cloud.sync());
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') Cloud.soon(); });
 projCount(); Cloud.init();
+
+/* ---------- séria: opakovania a únava ---------- */
+function repsHTML() {
+  const R = S.res, m = R && R.m; if (!m || !m.reps || !m.reps.length) return '';
+  const B = S.bres, kneeAt = t => { if (!B) return null; const i = Math.round((t - B.T[0]) / B.dt); return i >= 0 && i < B.T.length ? B.knee[i] : null; };
+  const down = m.kind === 'D' || m.kind === 'C';
+  let h = '<div class="bhead ihead">Séria: ' + m.reps.length + (m.reps.length === 1 ? ' opakovanie' : m.reps.length < 5 ? ' opakovania' : ' opakovaní') + ibtn('Séria') + itxt('Séria') + '</div>';
+  if (m.reps.length > 1) h += card('Pokles rýchlosti v sérii', fmt(m.vl, 0), '%', 'z najrýchlejšieho na posledné opakovanie');
+  h += card('Najrýchlejšie opakovanie (priem.)', fmt(m.repBest), 'm/s', 'priemerná rýchlosť hore');
+  const kn = m.reps.some(r => kneeAt(R.T[r.iBottom]) != null);
+  h += `<div class="tscroll"><table class="btab reps"><thead><tr><th>#</th><th>Priem. hore</th><th>Max.</th><th>Pokles</th><th>${down ? 'Dole' : 'Hore'} / pauza / ${down ? 'hore' : 'dole'}</th><th>Rozsah</th>${kn ? '<th>Koleno dole</th>' : ''}</tr></thead><tbody>` +
+    m.reps.map(r => {
+      const tempo = down ? [r.tDown, r.pause, r.tUp] : [r.tUp, r.hold, r.tDown];
+      const kv = kn ? kneeAt(R.T[r.iBottom]) : null;
+      return `<tr data-t="${r.t0}"><td>${r.n}</td><td>${fmt(r.mcv)}</td><td>${fmt(r.pv)}</td><td>${r.vlRel < 0.5 ? '–' : '−' + fmt(r.vlRel, 0) + ' %'}</td><td>${tempo.map(x => x == null ? '–' : fmt(x, 1)).join(' / ')} s</td><td>${fmt(r.rom * 100, 0)} cm</td>${kn ? `<td>${kv == null ? '–' : fmt(kv, 0) + '°'}</td>` : ''}</tr>`;
+    }).join('') + '</tbody></table></div><p class="ver bnote">Rýchlosti v m/s. Pokles = o koľko je opakovanie pomalšie ako najrýchlejšie. Ťukni na riadok a ukáže začiatok opakovania.</p>';
+  return h;
+}
+
+/* ---------- na ďalší tréning: 3 najdôležitejšie veci s aktuálnym číslom a cieľom ---------- */
+function fixes() {
+  const R = S.res; if (!R) return [];
+  const m = R.m, k = m.kind, snatch = $('kind').value === 'trh', b = S.bres && S.bres.m, T = i => i == null ? null : R.T[i], out = [];
+  const add = (sev, name, cur, goal, t) => { if (sev > 1) out.push({ sev, name, cur, goal, t }); };
+  const cm = x => fmt(x * 100, 1) + ' cm';
+  if (k === 'A' || k === 'B') {
+    add(m.vloss / 0.05, 'Plynulejší ťah cez prechod', fmt(m.vloss) + ' m/s straty', 'bez straty rýchlosti (do 0,05 m/s)', T(m.iTrB));
+    add(m.x2 / 0.08, 'Činka bližšie pri tele v 2. ťahu', 'X2 ' + cm(m.x2), 'do 8 cm (elita 4–8 cm)', T(m.iFwd));
+    if (m.x1 != null) add(m.x1 < 0.02 ? 0.02 / Math.max(0.004, m.x1) : 0, 'Činka k telu v 1. ťahu', 'X1 ' + cm(m.x1), '4–8 cm k telu', T(m.iBack));
+  }
+  if (k === 'A' && m.iCatch != null) {
+    add(m.xloop / 0.15, 'Menšia slučka', cm(m.xloop), 'do 15 cm (elita 8–15 cm)', T(m.iCatch));
+    if (snatch) {
+      add(m.drop / 0.18, 'Rýchlejšie pod činku (menší pokles)', 'pokles ' + cm(m.drop), '13–17 cm', T(m.iCatch));
+      if (m.catchRel != null) add(80 / Math.max(1, m.catchRel), 'Zachytiť činku vyššie', fmt(m.catchRel, 0) + ' % Ymax', '82–87 % Ymax', T(m.iCatch));
+    }
+  }
+  if (k === 'C' && m.dipDrift != null) {
+    add(m.dipDrift / 0.03, 'Zvislejší podrep', 'posun ' + cm(m.dipDrift), 'do 3 cm', T(m.iDip));
+    if (m.dipRel != null) add(m.dipRel < 8 ? 8 / Math.max(1, m.dipRel) : m.dipRel / 12, 'Hĺbka podrepu', fmt(m.dipRel, 1) + ' % výšky', '8–12 % výšky', T(m.iDip));
+  }
+  if (b && (k === 'A' || k === 'B')) {
+    if (b.trunkRise != null) add(b.trunkRise / 12, 'Boky a ramená hore spolu v 1. ťahu', 'trup sa sklopil o ' + fmt(b.trunkRise, 0) + '°', 'do 12° (ideál ≈ 0°)', b.ph.kneePass && b.ph.kneePass.t);
+    if (b.hipExt != null) add(165 / Math.max(1, b.hipExt), 'Úplné vystretie v bedrách', fmt(b.hipExt, 0) + '°', 'aspoň 170° (elita ≈ 192°)', b.ph.ext && b.ph.ext.t);
+  }
+  return out.sort((x, y) => y.sev - x.sev).slice(0, 3);
+}
+// kvalita záznamu: na koľkých snímkach bol nájdený kotúč a postava + rady k natáčaniu
+function quality() {
+  const R = S.res; if (!R || S.track.length < 6) return null;
+  const tr = S.track, fs = R.m.fs, span = tr[tr.length - 1].t - tr[0].t, exp = Math.max(1, Math.round(span * fs) + 1);
+  const good = tr.filter(p => (p.s == null ? 1 : p.s) >= 0.5).length;
+  const q = { plate: Math.min(100, 100 * good / Math.max(exp, tr.length)), fs, r: calR(), tips: [] };
+  if (S.body && S.body.F) { const F = S.body.F; q.body = 100 * F.filter(f => f.p).length / Math.max(1, F.length); }
+  const short = S.tout - tr[tr.length - 1].t > 0.3 && !R.m.reps;
+  if (q.plate < 95 || short) q.tips.push('Kotúč musí byť celý v zábere a ostrý počas celého pohybu – nezakrývať ho rukou ani iným vzpieračom, dobré svetlo.');
+  if (q.body != null && q.body < 95) q.tips.push('Celý vzpierač v zábere od hlavy po chodidlá, aj počas podsedu a nad hlavou.');
+  if (fs < 50) q.tips.push('Natáčaj v 60 fps (Nastavenia → Fotoaparát → Nahrávanie videa). Pri 30 fps sú rýchlosti a časy menej presné.');
+  if (q.r > 0 && q.r < 0.035 * Math.min(S.W, S.H)) q.tips.push('Kotúč je v zábere malý – postav telefón bližšie (3–4 m) alebo nepoužívaj široký objektív.');
+  q.ok = !q.tips.length;
+  return q;
+}
+function fixesUI() {
+  const box = $('fixBox'); if (!S.res) { box.hidden = true; box.innerHTML = ''; return; }
+  const F = S.fixes = fixes(), q = quality();
+  let h = '<div class="fixhead">Na ďalší tréning</div>';
+  h += F.length ? '<ol class="fixes">' + F.map((f, i) => `<li data-i="${i}"><b>${f.name}</b><span>teraz ${f.cur} → cieľ ${f.goal}</span></li>`).join('') + '</ol>'
+    : '<p class="ver">Žiadne upozornenie podľa prahov – drž techniku a pridávaj váhu.</p>';
+  if (q) h += `<div class="qual ${q.ok ? 'ok' : 'bad'}"><b>Kvalita záznamu:</b> kotúč ${fmt(q.plate, 0)} % snímok${q.body != null ? ', postava ' + fmt(q.body, 0) + ' % snímok' : ''}, ${fmt(q.fs, 0)} fps${q.ok ? ' – v poriadku.' : ''}${q.tips.length ? '<ul>' + q.tips.map(t => `<li>${t}</li>`).join('') + '</ul>' : ''}</div>`;
+  box.innerHTML = h; box.hidden = false;
+}
+$('fixBox').addEventListener('click', e => { const li = e.target.closest('.fixes li'); if (!li) return; const f = S.fixes[+li.dataset.i]; if (!f || f.t == null) return; v.pause(); v.currentTime = f.t + 0.0005; stage.scrollIntoView({ behavior: 'smooth', block: 'center' }); });
+
+/* ---------- história klienta: ten istý klient a cvik ---------- */
+const histCache = new Map(), fkg = x => fmt(x, Math.round(x) === x ? 0 : 1);
+async function histUI() {
+  const box = $('histBox'), client = (S.proj && S.proj.client || '').trim(), ex = $('kind').value;
+  if (!S.res) { box.hidden = true; return; }
+  if (!client) { box.hidden = false; box.innerHTML = '<div class="bhead">História klienta</div><p class="ver">Ulož analýzu s menom klienta a uvidíš porovnanie s jeho posledným a najlepším pokusom v tomto cviku.</p>'; return; }
+  const key = client.toLowerCase(), all = (await DB.all('projects')).filter(p => p.id !== S.projId && (p.client || '').trim().toLowerCase() === key && p.set && p.set.kind === ex && p.track && p.track.length > 5);
+  const rows = [];
+  for (const p of all) {
+    let a = histCache.get(p.id + ':' + p.updated);
+    if (a === undefined) { try { a = analyzeProj(p); } catch (_) { a = null; } histCache.set(p.id + ':' + p.updated, a); }
+    if (a) rows.push({ p, a, kg: +(p.set.barkg) || 0, date: p.created || p.updated });
+  }
+  const cur = { cur: 1, a: { res: S.res, bres: S.bres }, kg: +$('barkg').value || 0, date: S.proj ? S.proj.created : Date.now(), p: S.proj };
+  const k = S.res.m.kind, speed = r => { const m = r.a.res.m; return k === 'A' || k === 'B' ? m.vmax : m.reps && m.reps.length ? m.repBest : m.vup; };
+  const sp = k === 'A' || k === 'B' ? 'Vmax' : 'Priem. hore';
+  box.hidden = false;
+  if (!rows.length) { box.innerHTML = `<div class="bhead">História: ${esc(client)} · ${esc(KIND_NAME[ex])}</div><p class="ver">Toto je prvá uložená analýza tohto cviku u klienta. Ďalšie sa s ňou budú porovnávať.</p>`; return; }
+  rows.sort((x, y) => x.date - y.date);
+  const last = rows[rows.length - 1], maxKg = Math.max(...rows.map(r => r.kg)), best = rows.reduce((b, r) => !b || r.kg > b.kg || r.kg === b.kg && speed(r) > speed(b) ? r : b, null);
+  const pr = cur.kg > 0 && cur.kg > maxKg;
+  const same = rows.filter(r => Math.abs(r.kg - cur.kg) <= 2.5 && cur.kg > 0).pop();
+  const d = (x, y, dd, u) => x == null || y == null ? '–' : ((x - y) > 0 ? '+' : (x - y) < 0 ? '−' : '') + fmt(Math.abs(x - y), dd) + ' ' + u;
+  let h = `<div class="bhead">História: ${esc(client)} · ${esc(KIND_NAME[ex])} <span class="ver">· ${rows.length} ${rows.length === 1 ? 'predošlá analýza' : rows.length < 5 ? 'predošlé analýzy' : 'predošlých analýz'}</span></div>`;
+  const lines = [];
+  if (pr) lines.push(`<b class="pr">Osobný rekord v analýzach: ${fkg(cur.kg)} kg</b> (doteraz ${fkg(maxKg)} kg)`);
+  if (same) {
+    const dv = speed(cur) - speed(same);
+    lines.push(`Pri rovnakej váhe (${fkg(same.kg)} kg, ${esc(fdate(same.date))}): ${sp} ${d(speed(cur), speed(same), 2, 'm/s')} – ${Math.abs(dv) < 0.03 ? 'rovnako (rozdiel v rámci presnosti merania)' : dv > 0 ? 'rýchlejšie, zlepšenie' : 'pomalšie'}`);
+  }
+  lines.push(`Oproti poslednej (${esc(fdate(last.date))}, ${fkg(last.kg)} kg): ${sp} ${d(speed(cur), speed(last), 2, 'm/s')}`);
+  if (best && best !== last) lines.push(`Najlepší pokus (${fkg(best.kg)} kg, ${esc(fdate(best.date))}): ${sp} ${fmt(speed(best))} m/s`);
+  if (rows.length >= 2) {
+    const kgs = rows.slice(-3).map(r => r.kg).concat(cur.kg), up = kgs[kgs.length - 1] - kgs[0];
+    lines.push('Trend váhy za posledné analýzy: ' + (up > 2.5 ? 'stúpa' : up < -2.5 ? 'klesá' : 'stagnuje') + ' (' + kgs.map(x => fmt(x, 0)).join(' → ') + ' kg)');
+  }
+  h += '<ul class="hist">' + lines.map(l => `<li>${l}</li>`).join('') + '</ul>';
+  const show = rows.slice(-6).concat(cur).reverse(), mm = r => r.a.res.m;
+  h += `<div class="tscroll"><table class="btab"><thead><tr><th>Dátum</th><th>kg</th><th>${sp}</th>${k === 'A' ? '<th>Pokles</th><th>X2</th>' : k === 'B' ? '<th>X2</th>' : '<th>Pokles v sérii</th>'}</tr></thead><tbody>` +
+    show.map(r => `<tr${r.cur ? ' class="curr"' : ''}${r.p && !r.cur ? ` data-id="${esc(r.p.id)}"` : ''}><td>${r.cur ? 'teraz' : esc(fdate(r.date))}${r.cur && pr ? ' <span class="pr">OR</span>' : ''}</td><td>${r.kg ? fkg(r.kg) : '–'}</td><td>${speed(r) != null ? fmt(speed(r)) : '–'}</td>${k === 'A' ? `<td>${mm(r).drop != null ? fmt(mm(r).drop * 100, 1) : '–'}</td><td>${mm(r).x2 != null ? fmt(mm(r).x2 * 100, 1) : '–'}</td>` : k === 'B' ? `<td>${mm(r).x2 != null ? fmt(mm(r).x2 * 100, 1) : '–'}</td>` : `<td>${mm(r).vl != null && mm(r).reps && mm(r).reps.length > 1 ? fmt(mm(r).vl, 0) + ' %' : '–'}</td>`}</tr>`).join('') + '</tbody></table></div>';
+  h += '<p class="ver bnote">Porovnáva uložené analýzy toho istého klienta a cviku (meno klienta pri uložení). OR = najvyššia váha medzi analýzami.</p>';
+  box.innerHTML = h;
+}
 
 /* ---------- dve videá vedľa seba: spoločné prehrávanie, krokovanie a zarovnanie ---------- */
 const Duo = (() => {
